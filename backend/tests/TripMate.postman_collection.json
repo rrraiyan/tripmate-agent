@@ -1,0 +1,15 @@
+{
+  "info": { "name": "TripMate Agent", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json" },
+  "variable": [{ "key": "base", "value": "http://localhost:3000" }],
+  "item": [
+    { "name": "Health check", "request": { "method": "GET", "url": "{{base}}/health" } },
+    { "name": "1 - No tool needed", "request": { "method": "POST", "url": "{{base}}/chat", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"message\":\"What is generally the best season to visit Cox's Bazar?\",\"sessionId\":\"pm1\"}" } } },
+    { "name": "2 - Must call tools (weather + outfit)", "request": { "method": "POST", "url": "{{base}}/chat", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"message\":\"Weather in Bangkok for the next 5 days, and what should I pack?\",\"sessionId\":\"pm2\"}" } } },
+    { "name": "3 - Ambiguous request", "request": { "method": "POST", "url": "{{base}}/chat", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"message\":\"I want to go somewhere nice\",\"sessionId\":\"pm3\"}" } } },
+    { "name": "4a - Failure: invalid input", "request": { "method": "POST", "url": "{{base}}/chat", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"sessionId\":\"pm4\"}" } } },
+    { "name": "4b - Failure: unknown city", "request": { "method": "POST", "url": "{{base}}/chat", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"message\":\"What is the weather in Xyzzyville123?\",\"sessionId\":\"pm5\"}" } } },
+    { "name": "5 - Full trip plan (all tools)", "request": { "method": "POST", "url": "{{base}}/chat", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"message\":\"I have a Bangladeshi passport. Plan a 4-day trip to Bangkok for 2 people in August under $600 total: visa, weather, top spots, food, hotels, outfits, budget and itinerary.\",\"sessionId\":\"pm6\"}" } } },
+    { "name": "Visa follow-up (session memory) - step 1", "request": { "method": "POST", "url": "{{base}}/chat", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"message\":\"Do I need a visa for Thailand?\",\"sessionId\":\"pm7\"}" } } },
+    { "name": "Visa follow-up (session memory) - step 2", "request": { "method": "POST", "url": "{{base}}/chat", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"message\":\"I have a Bangladeshi passport\",\"sessionId\":\"pm7\"}" } } }
+  ]
+}

@@ -1,0 +1,34 @@
+name: Keep Render instance warm
+
+# Pings /health every 10 minutes so the free Render instance never goes
+# idle long enough to sleep (Render sleeps free instances after ~15 min
+# of no traffic, and takes 30-60s to wake back up on the next request).
+#
+# One-time setup:
+#   1. Deploy the app to Render (see backend/README.md).
+#   2. In this GitHub repo: Settings -> Secrets and variables -> Actions
+#      -> New repository secret.
+#      Name:  RENDER_APP_URL
+#      Value: https://your-app-name.onrender.com   (no trailing slash)
+#   3. That's it — this workflow runs automatically on GitHub's schedule.
+#      You can also trigger it manually from the Actions tab any time
+#      via "Run workflow" (the workflow_dispatch trigger below).
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping /health
+        run: |
+          if [ -z "${{ secrets.RENDER_APP_URL }}" ]; then
+            echo "RENDER_APP_URL secret is not set yet — skipping ping. See the comment at the top of this file."
+            exit 0
+          fi
+          # --max-time 60: a cold instance can take up to ~60s to wake up on the
+          # very first ping after a long sleep — give it room instead of failing.
+          curl -sf --max-time 60 "${{ secrets.RENDER_APP_URL }}/health" && echo "Ping OK" || echo "Ping failed (non-fatal)"
