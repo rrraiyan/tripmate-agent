@@ -16,14 +16,14 @@ const QUERY_TEMPLATES = {
   hotels: (city) => `best recommended hotels in ${city} for tourists (budget to mid-range)`,
 };
 
-async function tavilySearch(query, maxResults = 5) {
+async function tavilySearch(query, maxResults = 5, searchDepth = "basic") {
   const res = await fetchWithRetry("https://api.tavily.com/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       api_key: process.env.TAVILY_API_KEY,
       query,
-      search_depth: "basic",
+      search_depth: searchDepth,
       include_answer: true,
       max_results: maxResults,
     }),

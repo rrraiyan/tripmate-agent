@@ -41,21 +41,81 @@ function isAllowed(chatId) {
   return ALLOWED_CHAT_IDS.includes(String(chatId));
 }
 
+// --- Convert Gemini's Markdown into something Telegram can actually render ---
+// Telegram's "Markdown" parse mode only understands: *bold*, _italic_, `code`,
+// ```pre```, [text](url). It has no header syntax and, importantly, NO table
+// support at all — GFM tables just show up as raw pipe characters otherwise.
+function toTelegramMarkdown(md) {
+  if (!md) return md;
+  let text = md;
+
+  // GFM tables -> a monospaced text block (code blocks aren't re-parsed for
+  // markdown, so this is also immune to the entity-matching issues below).
+  text = text.replace(/(^\|.+\|\r?\n\|[\s:|-]+\|\r?\n(?:\|.*\|\r?\n?)*)/gm, (block) => {
+    const rows = block
+      .trim()
+      .split("\n")
+      .filter((line) => !/^\|[\s:|-]+\|$/.test(line.trim())) // drop the |---|---| separator row
+      .map((line) =>
+        line
+          .trim()
+          .replace(/^\||\|$/g, "")
+          .split("|")
+          .map((cell) => cell.trim().replace(/\*\*(.+?)\*\*/g, "$1")) // bold does nothing inside a code block — strip it so column widths line up
+      );
+    if (rows.length === 0) return block;
+    const widths = rows[0].map((_, col) => Math.max(...rows.map((r) => (r[col] || "").length)));
+    const rendered = rows.map((r) => r.map((cell, i) => (cell || "").padEnd(widths[i])).join("  ")).join("\n");
+    return "```\n" + rendered + "\n```\n";
+  });
+
+  // Headers (#, ##, ### ...) -> a bold line — Telegram has no header syntax
+  text = text.replace(/^#{1,6}\s+(.+)$/gm, "*$1*");
+
+  // Bullet markers "* item" / "- item" -> "• item". Converting these away
+  // from "*" matters: a lone unmatched "*" elsewhere in the message makes
+  // Telegram reject the ENTIRE message with a "can't parse entities" error.
+  text = text.replace(/^(\s*)[*-]\s+/gm, "$1• ");
+
+  // GFM bold (**text**) -> Telegram bold (*text*)
+  text = text.replace(/\*\*(.+?)\*\*/g, "*$1*");
+
+  return text;
+}
+
 async function sendTelegramMessage(chatId, text) {
   if (!TELEGRAM_API) {
     console.error("[telegram] TELEGRAM_BOT_TOKEN is not set — cannot send reply.");
     return;
   }
   // Telegram messages have a 4096 character limit; trim defensively.
-  const safeText = text && text.length > 4000 ? text.slice(0, 4000) + "\n\n[truncated]" : text;
-  try {
-    await fetch(`${TELEGRAM_API}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text: safeText || "Sorry, I couldn't generate a reply." }),
-    });
-  } catch (err) {
-    console.error("[telegram] Failed to send message:", err.message);
+  const raw = text || "Sorry, I couldn't generate a reply.";
+  const safeText = raw.length > 4000 ? raw.slice(0, 4000) + "\n\n[truncated]" : raw;
+
+  async function attempt(body) {
+    try {
+      const res = await fetch(`${TELEGRAM_API}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok && data.ok, description: data.description };
+    } catch (err) {
+      return { ok: false, description: err.message };
+    }
+  }
+
+  // Try formatted Markdown first. If Telegram can't parse it (some edge case
+  // in Gemini's output the converter above didn't catch), fall back to plain
+  // text so the user still gets a reply instead of silence.
+  const first = await attempt({ chat_id: chatId, text: toTelegramMarkdown(safeText), parse_mode: "Markdown" });
+  if (first.ok) return;
+
+  console.warn(`[telegram] Markdown send failed (${first.description}) — retrying as plain text`);
+  const second = await attempt({ chat_id: chatId, text: safeText });
+  if (!second.ok) {
+    console.error(`[telegram] Plain-text fallback also failed: ${second.description}`);
   }
 }
 
