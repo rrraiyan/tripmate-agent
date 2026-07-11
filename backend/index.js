@@ -9,6 +9,7 @@ const morgan = require("morgan");
 
 const chatRouter = require("./routes/chat");
 const telegramRouter = require("./routes/telegram");
+const { TOOL_NAMES } = require("./agent/agent");
 
 // Fail fast with a clear message if keys are missing
 const missing = ["GEMINI_API_KEY", "TAVILY_API_KEY"].filter((k) => !process.env[k]);
@@ -32,7 +33,7 @@ app.get("/health", (req, res) => {
     status: "ok",
     service: "tripmate-agent",
     model: process.env.GEMINI_MODEL || "gemini-flash-lite-latest",
-    tools: ["get_weather_forecast", "search_travel_info", "check_visa_requirements", "calculate_trip_budget"],
+    tools: TOOL_NAMES,
   });
 });
 

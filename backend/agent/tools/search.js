@@ -16,21 +16,30 @@ const QUERY_TEMPLATES = {
   hotels: (city) => `best recommended hotels in ${city} for tourists (budget to mid-range)`,
 };
 
-async function tavilySearch(query, maxResults = 5, searchDepth = "basic") {
+async function tavilySearch(query, maxResults = 5, options = {}) {
+  // Backward-compatible: a plain string third arg is treated as searchDepth
+  // (how visa.js's older calls and any future simple calls can still work).
+  const opts = typeof options === "string" ? { searchDepth: options } : options;
+  const { searchDepth = "basic", topic = "general", timeRange = null } = opts;
+
+  const body = {
+    api_key: process.env.TAVILY_API_KEY,
+    query,
+    search_depth: searchDepth,
+    include_answer: true,
+    max_results: maxResults,
+    topic, // "general" | "news" — news mode weights toward recent, dated coverage
+  };
+  if (timeRange) body.time_range = timeRange; // "day" | "week" | "month" | "year"
+
   const res = await fetchWithRetry("https://api.tavily.com/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      api_key: process.env.TAVILY_API_KEY,
-      query,
-      search_depth: searchDepth,
-      include_answer: true,
-      max_results: maxResults,
-    }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`Tavily returned HTTP ${res.status}: ${body.slice(0, 200)}`);
+    const respBody = await res.text().catch(() => "");
+    throw new Error(`Tavily returned HTTP ${res.status}: ${respBody.slice(0, 200)}`);
   }
   return res.json();
 }

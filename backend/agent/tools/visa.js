@@ -47,9 +47,9 @@ function looksOfficial(url) {
   }
 }
 
-async function safeSearch(query, maxResults, depth) {
+async function safeSearch(query, maxResults, options) {
   try {
-    const data = await tavilySearch(query, maxResults, depth);
+    const data = await tavilySearch(query, maxResults, options);
     const sources = (data.results || []).map((r) => ({
       title: r.title,
       snippet: (r.content || "").slice(0, 350),
@@ -63,26 +63,56 @@ async function safeSearch(query, maxResults, depth) {
   }
 }
 
+// Merge results from several parallel safeSearch() calls into one, deduping
+// by URL. If every call failed, surface that as a single error string.
+function mergeSearchResults(results) {
+  const succeeded = results.filter((r) => r.ok);
+  if (succeeded.length === 0) {
+    return { ok: false, error: results.map((r) => r.error).join("; ") };
+  }
+  const seen = new Set();
+  const merged = [];
+  for (const r of succeeded) {
+    for (const s of r.sources) {
+      if (!seen.has(s.url)) {
+        seen.add(s.url);
+        merged.push(s);
+      }
+    }
+  }
+  return { ok: true, sources: merged };
+}
+
 const checkVisaRequirements = tool(
   async ({ passport_country, destination_country }) => {
     const year = new Date().getFullYear();
     const dataset = lookupVisaCategory(passport_country, destination_country);
 
-    // Layer 2 — THE ACTUAL FIX: a dedicated, narrowly-worded search for
-    // recent nationality-specific suspensions/restrictions/notices. Worded
-    // deliberately differently from a generic "visa requirements" query —
-    // that generic phrasing is exactly what surfaces old generic pages
-    // instead of a narrow recent notice.
-    const exceptionsQuery =
-      `${destination_country} visa suspended OR restricted OR banned for ${passport_country} nationals ` +
-      `notice ${year} immigration`;
-    const exceptionsResult = await safeSearch(exceptionsQuery, 6, "advanced");
+    // Layer 2 — THE ACTUAL FIX: dedicated, narrowly-worded searches for
+    // recent nationality-specific suspensions/restrictions/notices.
+    // - topic: "news" biases Tavily toward dated, current-events coverage
+    //   instead of evergreen "how to get a visa" pages.
+    // - time_range: "year" is wide enough to catch a notice from several
+    //   months ago (these don't always break as breaking news same-day)
+    //   while still excluding stale, long-outdated coverage.
+    // - Two differently-worded queries run in parallel: a single fixed
+    //   phrasing can miss a narrowly-worded notice; varying the wording
+    //   improves recall. Results are merged and de-duplicated by URL.
+    const exceptionsQueries = [
+      `${destination_country} visa suspended OR restricted OR banned for ${passport_country} nationals ${year}`,
+      `${destination_country} immigration notice ${passport_country} citizens visa change`,
+    ];
+    const exceptionsOptions = { searchDepth: "advanced", topic: "news", timeRange: "year" };
+    const exceptionsResults = await Promise.all(
+      exceptionsQueries.map((q) => safeSearch(q, 5, exceptionsOptions))
+    );
+    const exceptionsResult = mergeSearchResults(exceptionsResults);
 
     // Layer 3 — general practical details (fees, documents, process).
     const detailsQuery =
       `${destination_country} visa requirements for ${passport_country} passport holders ` +
       `tourist visa fees documents application process ${year}`;
-    const detailsResult = await safeSearch(detailsQuery, 6, "advanced");
+    const detailsResult = await safeSearch(detailsQuery, 6, { searchDepth: "advanced" });
 
     const splitSources = (result) =>
       result.ok
