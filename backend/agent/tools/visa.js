@@ -1,33 +1,31 @@
 /**
- * Visa Requirements Tool — Tavily-backed, visa-framed query.
+ * Visa Requirements Tool.
  *
- * Separate from the general travel search on purpose: it takes the
- * traveller's passport country as a required argument, so the agent is
- * forced to ASK for the passport if the user didn't mention it —
- * which is exactly the "ambiguous request" behaviour the rubric wants.
+ * Two-layer design:
+ *   1. AUTHORITATIVE: a deterministic lookup (visaDataset.js) against a
+ *      maintained open dataset gives the actual visa CATEGORY (visa-free /
+ *      visa on arrival / eta / e-visa / visa required) — this is the fact
+ *      that must never be left to search-result luck or LLM confidence,
+ *      since it's the one that gets someone turned away at the border if
+ *      wrong. Covers 199 countries; found this way for the vast majority
+ *      of real queries.
+ *   2. SUPPLEMENTARY: a Tavily search (advanced depth) for practical detail
+ *      the dataset doesn't capture — fees, specific documents, arrival-card
+ *      requirements (e.g. Thailand's TDAC), processing times. This layer is
+ *      explicitly NOT authoritative on the category itself.
  *
- * Accuracy hardening (visa rules are consequential — a wrong answer can
- * mean someone gets turned away at the border):
- *   - "advanced" search depth instead of "basic" (costs more Tavily
- *     credits per call, worth it specifically here).
- *   - 7 sources instead of 5, for more cross-referencing material.
- *   - Each source is flagged isOfficial (embassy/government domain) via
- *     a simple hostname heuristic, so the agent can see which sources are
- *     authoritative vs. SEO travel-agency blogs (which are common and
- *     sometimes just wrong for this exact query shape).
- *   - Tavily's own auto-generated "answer" is relabeled and captioned so
- *     the agent treats it as a lead to verify, not a verified fact —
- *     it's an AI summary of whatever got retrieved, not itself a source.
+ * If the dataset lookup can't resolve one of the countries (rare — covers
+ * 199 recognized countries, not every micro-territory/edge case), this
+ * falls back to the search-only approach with official/other source
+ * flagging, same as before, and is honest that it's search-based only.
  */
 
 const { tool } = require("@langchain/core/tools");
 const { z } = require("zod");
 const { tavilySearch } = require("./search");
+const { lookupVisaCategory } = require("./visaDataset");
 
 // Rough heuristic for "this looks like an official government/embassy site".
-// Not exhaustive (can't know every country's domain scheme), but catches the
-// common patterns: embassy sites, .gov domains, and the ".go.<cc>" pattern
-// several countries (Thailand, Indonesia, etc.) use for government sites.
 function looksOfficial(url) {
   try {
     const host = new URL(url).hostname.toLowerCase();
@@ -44,44 +42,81 @@ function looksOfficial(url) {
 
 const checkVisaRequirements = tool(
   async ({ passport_country, destination_country }) => {
+    const dataset = lookupVisaCategory(passport_country, destination_country);
+
+    // Supplementary search either way — for practical detail if the dataset
+    // hit, or as the only source of info if it didn't.
     const query =
       `${destination_country} visa requirements for ${passport_country} passport holders ` +
-      `tourist visa on arrival e-visa fees documents ${new Date().getFullYear()}`;
-    const data = await tavilySearch(query, 7, "advanced");
+      `tourist visa fees documents application process ${new Date().getFullYear()}`;
+    let searchSources = { official_sources: [], other_sources: [] };
+    let searchFailed = false;
+    try {
+      const data = await tavilySearch(query, 7, "advanced");
+      const sources = (data.results || []).map((r) => ({
+        title: r.title,
+        snippet: (r.content || "").slice(0, 350),
+        url: r.url,
+        isOfficial: looksOfficial(r.url),
+      }));
+      searchSources = {
+        official_sources: sources.filter((s) => s.isOfficial),
+        other_sources: sources.filter((s) => !s.isOfficial),
+      };
+    } catch (err) {
+      searchFailed = true;
+    }
 
-    const sources = (data.results || []).map((r) => ({
-      title: r.title,
-      snippet: (r.content || "").slice(0, 350),
-      url: r.url,
-      isOfficial: looksOfficial(r.url),
-    }));
+    if (dataset.found) {
+      return JSON.stringify({
+        passport: dataset.passportResolved,
+        destination: dataset.destinationResolved,
+        category_authoritative: {
+          status: dataset.status, // "visa free" | "visa on arrival" | "eta" | "e-visa" | "visa required" | "no admission"
+          visa_free_days: dataset.days || null,
+          source: "Deterministic lookup against a maintained visa-requirements dataset",
+          dataset_last_updated: dataset.datasetLastUpdated,
+        },
+        supplementary_details_from_web_search: searchFailed
+          ? "Web search for practical details (fees/documents/process) failed — answer using category_authoritative only and tell the user to check the official site for fees/documents."
+          : searchSources,
+        instructions_for_agent:
+          "category_authoritative.status is a VERIFIED, DETERMINISTIC fact from a maintained dataset — state it " +
+          "confidently as the visa type, no hedging needed on the category itself. Use " +
+          "supplementary_details_from_web_search only for extra practical detail (fees, specific documents, " +
+          "arrival cards, processing time) — if that search content ever contradicts category_authoritative, " +
+          "trust category_authoritative and just briefly note the search result seemed off, don't hedge on the " +
+          "core answer. Still remind the user rules can change and to verify final details before booking.",
+        disclaimer: `Dataset last updated ${dataset.datasetLastUpdated}. Visa rules can change — verify fees/documents on the official embassy/e-visa site before booking.`,
+      });
+    }
 
+    // Dataset couldn't resolve one of the countries — fall back to
+    // search-only, and be honest that it's not dataset-verified.
     return JSON.stringify({
       passport: passport_country,
       destination: destination_country,
-      ai_generated_lead_verify_against_sources_below: data.answer || null,
-      official_sources: sources.filter((s) => s.isOfficial),
-      other_sources: sources.filter((s) => !s.isOfficial),
+      category_authoritative: null,
+      note: `Could not match "${passport_country}" and/or "${destination_country}" against the verified dataset (covers 199 recognized countries) — falling back to web search only for this one.`,
+      ...(searchFailed
+        ? { supplementary_details_from_web_search: "Web search also failed — answer from general knowledge and clearly label it as unverified." }
+        : { supplementary_details_from_web_search: searchSources }),
       instructions_for_agent:
-        "The field above labeled 'ai_generated_lead_verify_against_sources_below' is NOT a verified fact — " +
-        "it's an automatic summary that may itself be wrong. Before stating a definite visa requirement " +
-        "(e.g. visa-free / visa on arrival / e-visa / embassy visa required), check whether official_sources " +
-        "and other_sources actually agree. If official_sources contradicts other_sources, or official_sources " +
-        "is empty and other_sources disagree with each other, do NOT assert a single confident answer — say " +
-        "the sources conflict, give the most likely answer with an explicit caveat, and tell the user to verify " +
-        "directly on the destination country's official immigration/e-visa site or embassy before booking.",
-      disclaimer:
-        "Visa rules change frequently. Tell the user to verify with the official embassy/immigration website before booking.",
+        "No dataset match for this country pair, so this answer relies on web search only. Trust official_sources " +
+        "over other_sources if they disagree. If official_sources is empty and other_sources disagree with each " +
+        "other, say so honestly and tell the user to verify directly with the destination's embassy/immigration site " +
+        "— don't confidently pick a side without any official backing.",
+      disclaimer: "Visa rules change frequently. Verify with the official embassy/immigration website before booking.",
     });
   },
   {
     name: "check_visa_requirements",
     description:
       "Check tourist visa requirements for travelling to a destination country with a given passport " +
-      "(visa-free / visa on arrival / e-visa / embassy visa, typical fees and documents). " +
+      "(visa-free / visa on arrival / eta / e-visa / embassy visa required, plus fees and documents where available). " +
       "Requires the passport country — if the user has not told you their nationality/passport, " +
-      "ask them first instead of guessing. Returns sources split into official_sources (embassy/government) " +
-      "and other_sources — cross-check them against each other before stating a definite answer.",
+      "ask them first instead of guessing. Returns category_authoritative (a verified, dataset-backed fact — trust " +
+      "this for the visa TYPE) plus supplementary_details_from_web_search (extra practical detail only).",
     schema: z.object({
       passport_country: z.string().describe("Traveller's passport country, e.g. 'Bangladesh'"),
       destination_country: z.string().describe("Destination country, e.g. 'Thailand'"),

@@ -49,6 +49,31 @@ function toTelegramMarkdown(md) {
   if (!md) return md;
   let text = md;
 
+  // Strip stray non-printable/private-use unicode characters Gemini
+  // occasionally emits (e.g. U+FFFC object-replacement-character) — these
+  // don't render as anything useful and can confuse downstream parsing.
+  text = text.replace(/[\uFFFC\uFEFF\u200B-\u200D]/g, "");
+
+  // Unwrap markdown links to plain "label (url)" text instead of Telegram's
+  // [label](url) hyperlink syntax. This looks slightly less fancy but is
+  // immune to a whole class of failures: Gemini occasionally generates
+  // malformed/nested link brackets (seen in testing — e.g.
+  // "[label]([url)](url)"), and a single malformed link like that breaks
+  // Telegram's parser for the ENTIRE message, not just that one link.
+  // Repeated passes progressively unwrap nested/malformed constructs.
+  for (let i = 0; i < 3; i++) {
+    const before = text;
+    text = text.replace(/\[([^\[\]]*)\]\(([^()]*)\)/g, (_, label, url) => `${label} (${url})`);
+    if (text === before) break;
+  }
+  // Safety net: any brackets left over at this point are leftover corruption
+  // (not a valid link we can parse), not something worth showing raw — a
+  // stray unmatched "[" or "]" is exactly what breaks Telegram's parser.
+  text = text.replace(/[\[\]]/g, "");
+  // Stray leftover punctuation fragments from malformed nested links (e.g.
+  // a dangling "*)" after unwrapping) — harmless-looking but ugly; drop them.
+  text = text.replace(/\*\)/g, "");
+
   // GFM tables -> a monospaced text block (code blocks aren't re-parsed for
   // markdown, so this is also immune to the entity-matching issues below).
   text = text.replace(/(^\|.+\|\r?\n\|[\s:|-]+\|\r?\n(?:\|.*\|\r?\n?)*)/gm, (block) => {
@@ -83,6 +108,22 @@ function toTelegramMarkdown(md) {
   return text;
 }
 
+// Last-resort plain text: strip markdown syntax characters entirely rather
+// than showing raw asterisks/hashes/pipes if the Markdown attempt fails.
+function toPlainText(md) {
+  if (!md) return md;
+  return md
+    .replace(/[\uFFFC\uFEFF\u200B-\u200D]/g, "")
+    .replace(/\[([^\[\]]*)\]\(([^()]*)\)/g, "$1 ($2)")
+    .replace(/[\[\]]/g, "")
+    .replace(/\*\)/g, "")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/^(\s*)[*-]\s+/gm, "$1- ")
+    .replace(/^\|[\s:|-]+\|$/gm, "") // drop table separator rows
+    .replace(/\|/g, "  ");
+}
+
 async function sendTelegramMessage(chatId, text) {
   if (!TELEGRAM_API) {
     console.error("[telegram] TELEGRAM_BOT_TOKEN is not set — cannot send reply.");
@@ -106,14 +147,15 @@ async function sendTelegramMessage(chatId, text) {
     }
   }
 
-  // Try formatted Markdown first. If Telegram can't parse it (some edge case
-  // in Gemini's output the converter above didn't catch), fall back to plain
-  // text so the user still gets a reply instead of silence.
+  // Try formatted Markdown first. If Telegram still can't parse it (some
+  // edge case the converter above didn't catch), fall back to cleaned-up
+  // plain text — not the raw original — so the user still gets something
+  // readable instead of a wall of asterisks and pipes.
   const first = await attempt({ chat_id: chatId, text: toTelegramMarkdown(safeText), parse_mode: "Markdown" });
   if (first.ok) return;
 
   console.warn(`[telegram] Markdown send failed (${first.description}) — retrying as plain text`);
-  const second = await attempt({ chat_id: chatId, text: safeText });
+  const second = await attempt({ chat_id: chatId, text: toPlainText(safeText) });
   if (!second.ok) {
     console.error(`[telegram] Plain-text fallback also failed: ${second.description}`);
   }
