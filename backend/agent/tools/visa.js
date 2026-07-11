@@ -1,23 +1,30 @@
 /**
  * Visa Requirements Tool.
  *
- * Two-layer design:
- *   1. AUTHORITATIVE: a deterministic lookup (visaDataset.js) against a
- *      maintained open dataset gives the actual visa CATEGORY (visa-free /
- *      visa on arrival / eta / e-visa / visa required) — this is the fact
- *      that must never be left to search-result luck or LLM confidence,
- *      since it's the one that gets someone turned away at the border if
- *      wrong. Covers 199 countries; found this way for the vast majority
- *      of real queries.
- *   2. SUPPLEMENTARY: a Tavily search (advanced depth) for practical detail
- *      the dataset doesn't capture — fees, specific documents, arrival-card
- *      requirements (e.g. Thailand's TDAC), processing times. This layer is
- *      explicitly NOT authoritative on the category itself.
+ * THREE-layer design (revised after a real gap found in testing: Cambodia's
+ * general policy is "visa on arrival for any nationality" — true, and what
+ * the dataset and most sources say — but a March 2026 notice specifically
+ * restricted Bangladeshi nationals. Neither a periodically-snapshotted
+ * dataset nor a generic search query reliably surfaces this class of
+ * change: narrow, recent, nationality-targeted carve-outs get drowned out
+ * by older, well-established generic pages that still describe the general
+ * policy. So "trust the dataset confidently" alone isn't enough.):
  *
- * If the dataset lookup can't resolve one of the countries (rare — covers
- * 199 recognized countries, not every micro-territory/edge case), this
- * falls back to the search-only approach with official/other source
- * flagging, same as before, and is honest that it's search-based only.
+ *   1. BASELINE: deterministic lookup (visaDataset.js) — the general,
+ *      default policy for this passport/destination pair. Correct far more
+ *      often than not, but can be overridden by layer 2.
+ *   2. RECENT EXCEPTIONS CHECK (the actual fix): a SEPARATE, dedicated
+ *      search specifically hunting for suspensions/restrictions/notices
+ *      targeting this exact nationality — phrased to surface narrow recent
+ *      news/embassy notices, not generic "how to get a visa" pages. If this
+ *      finds something, it OVERRIDES the baseline — a recent nationality-
+ *      specific notice is more likely correct than a general default that
+ *      hasn't accounted for it yet.
+ *   3. SUPPLEMENTARY: general practical-detail search (fees, documents,
+ *      process) — same as before, never authoritative on the category.
+ *
+ * If the dataset lookup can't resolve one of the countries, falls back to
+ * search-only for the baseline too, same as before.
  */
 
 const { tool } = require("@langchain/core/tools");
@@ -40,83 +47,95 @@ function looksOfficial(url) {
   }
 }
 
+async function safeSearch(query, maxResults, depth) {
+  try {
+    const data = await tavilySearch(query, maxResults, depth);
+    const sources = (data.results || []).map((r) => ({
+      title: r.title,
+      snippet: (r.content || "").slice(0, 350),
+      url: r.url,
+      isOfficial: looksOfficial(r.url),
+      publishedDate: r.published_date || null,
+    }));
+    return { ok: true, sources };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
 const checkVisaRequirements = tool(
   async ({ passport_country, destination_country }) => {
+    const year = new Date().getFullYear();
     const dataset = lookupVisaCategory(passport_country, destination_country);
 
-    // Supplementary search either way — for practical detail if the dataset
-    // hit, or as the only source of info if it didn't.
-    const query =
-      `${destination_country} visa requirements for ${passport_country} passport holders ` +
-      `tourist visa fees documents application process ${new Date().getFullYear()}`;
-    let searchSources = { official_sources: [], other_sources: [] };
-    let searchFailed = false;
-    try {
-      const data = await tavilySearch(query, 7, "advanced");
-      const sources = (data.results || []).map((r) => ({
-        title: r.title,
-        snippet: (r.content || "").slice(0, 350),
-        url: r.url,
-        isOfficial: looksOfficial(r.url),
-      }));
-      searchSources = {
-        official_sources: sources.filter((s) => s.isOfficial),
-        other_sources: sources.filter((s) => !s.isOfficial),
-      };
-    } catch (err) {
-      searchFailed = true;
-    }
+    // Layer 2 — THE ACTUAL FIX: a dedicated, narrowly-worded search for
+    // recent nationality-specific suspensions/restrictions/notices. Worded
+    // deliberately differently from a generic "visa requirements" query —
+    // that generic phrasing is exactly what surfaces old generic pages
+    // instead of a narrow recent notice.
+    const exceptionsQuery =
+      `${destination_country} visa suspended OR restricted OR banned for ${passport_country} nationals ` +
+      `notice ${year} immigration`;
+    const exceptionsResult = await safeSearch(exceptionsQuery, 6, "advanced");
 
-    if (dataset.found) {
-      return JSON.stringify({
-        passport: dataset.passportResolved,
-        destination: dataset.destinationResolved,
-        category_authoritative: {
-          status: dataset.status, // "visa free" | "visa on arrival" | "eta" | "e-visa" | "visa required" | "no admission"
+    // Layer 3 — general practical details (fees, documents, process).
+    const detailsQuery =
+      `${destination_country} visa requirements for ${passport_country} passport holders ` +
+      `tourist visa fees documents application process ${year}`;
+    const detailsResult = await safeSearch(detailsQuery, 6, "advanced");
+
+    const splitSources = (result) =>
+      result.ok
+        ? {
+            official_sources: result.sources.filter((s) => s.isOfficial),
+            other_sources: result.sources.filter((s) => !s.isOfficial),
+          }
+        : `Search failed: ${result.error}`;
+
+    const baseline = dataset.found
+      ? {
+          status: dataset.status,
           visa_free_days: dataset.days || null,
           source: "Deterministic lookup against a maintained visa-requirements dataset",
           dataset_last_updated: dataset.datasetLastUpdated,
-        },
-        supplementary_details_from_web_search: searchFailed
-          ? "Web search for practical details (fees/documents/process) failed — answer using category_authoritative only and tell the user to check the official site for fees/documents."
-          : searchSources,
-        instructions_for_agent:
-          "category_authoritative.status is a VERIFIED, DETERMINISTIC fact from a maintained dataset — state it " +
-          "confidently as the visa type, no hedging needed on the category itself. Use " +
-          "supplementary_details_from_web_search only for extra practical detail (fees, specific documents, " +
-          "arrival cards, processing time) — if that search content ever contradicts category_authoritative, " +
-          "trust category_authoritative and just briefly note the search result seemed off, don't hedge on the " +
-          "core answer. Still remind the user rules can change and to verify final details before booking.",
-        disclaimer: `Dataset last updated ${dataset.datasetLastUpdated}. Visa rules can change — verify fees/documents on the official embassy/e-visa site before booking.`,
-      });
-    }
+        }
+      : null;
 
-    // Dataset couldn't resolve one of the countries — fall back to
-    // search-only, and be honest that it's not dataset-verified.
     return JSON.stringify({
-      passport: passport_country,
-      destination: destination_country,
-      category_authoritative: null,
-      note: `Could not match "${passport_country}" and/or "${destination_country}" against the verified dataset (covers 199 recognized countries) — falling back to web search only for this one.`,
-      ...(searchFailed
-        ? { supplementary_details_from_web_search: "Web search also failed — answer from general knowledge and clearly label it as unverified." }
-        : { supplementary_details_from_web_search: searchSources }),
+      passport: dataset.passportResolved || passport_country,
+      destination: dataset.destinationResolved || destination_country,
+      baseline_general_policy: baseline,
+      ...(baseline === null && {
+        note: `Could not match "${passport_country}" and/or "${destination_country}" against the verified dataset (covers 199 recognized countries) — baseline relies on web search only for this pair.`,
+      }),
+      recent_exceptions_check: splitSources(exceptionsResult),
+      practical_details: splitSources(detailsResult),
       instructions_for_agent:
-        "No dataset match for this country pair, so this answer relies on web search only. Trust official_sources " +
-        "over other_sources if they disagree. If official_sources is empty and other_sources disagree with each " +
-        "other, say so honestly and tell the user to verify directly with the destination's embassy/immigration site " +
-        "— don't confidently pick a side without any official backing.",
-      disclaimer: "Visa rules change frequently. Verify with the official embassy/immigration website before booking.",
+        "IMPORTANT — read recent_exceptions_check FIRST, before deciding what to tell the user. " +
+        "baseline_general_policy is usually correct but reflects the DEFAULT/GENERAL policy, which can have " +
+        "nationality-specific carve-outs that a general dataset or generic search won't catch (this has happened " +
+        "in practice: a country's general 'visa on arrival for any nationality' policy had a recent restriction " +
+        "specifically targeting one nationality, only visible in a narrowly-worded recent-notice search, not in " +
+        "generic sources). " +
+        "If recent_exceptions_check contains a credible, reasonably recent result indicating a suspension, " +
+        "restriction, or special requirement specifically for this passport nationality, TRUST THAT over " +
+        "baseline_general_policy, tell the user clearly that the general policy has a specific exception for their " +
+        "nationality, and cite what you found. If recent_exceptions_check found nothing relevant, proceed with " +
+        "baseline_general_policy confidently. Use practical_details only for fees/documents/process, never to " +
+        "override the category. " +
+        "Regardless of which case applies, always end with: nationality-specific exceptions to general visa " +
+        "policies can change with very little notice, so confirm this specific passport-destination combination " +
+        "directly with the destination's embassy/immigration site as close to the travel date as practical — not " +
+        "weeks in advance.",
     });
   },
   {
     name: "check_visa_requirements",
     description:
       "Check tourist visa requirements for travelling to a destination country with a given passport " +
-      "(visa-free / visa on arrival / eta / e-visa / embassy visa required, plus fees and documents where available). " +
-      "Requires the passport country — if the user has not told you their nationality/passport, " +
-      "ask them first instead of guessing. Returns category_authoritative (a verified, dataset-backed fact — trust " +
-      "this for the visa TYPE) plus supplementary_details_from_web_search (extra practical detail only).",
+      "(visa-free / visa on arrival / eta / e-visa / embassy visa required, plus fees/documents, and any recent " +
+      "nationality-specific exceptions or suspensions to the general policy). Requires the passport country — if " +
+      "the user has not told you their nationality/passport, ask them first instead of guessing.",
     schema: z.object({
       passport_country: z.string().describe("Traveller's passport country, e.g. 'Bangladesh'"),
       destination_country: z.string().describe("Destination country, e.g. 'Thailand'"),
