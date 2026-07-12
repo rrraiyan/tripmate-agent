@@ -31,6 +31,7 @@ const { tool } = require("@langchain/core/tools");
 const { z } = require("zod");
 const { tavilySearch } = require("./search");
 const { lookupVisaCategory } = require("./visaDataset");
+const { getRapidApiVisaData, toBaselineShape } = require("./visaRapidApi");
 
 // Rough heuristic for "this looks like an official government/embassy site".
 function looksOfficial(url) {
@@ -88,6 +89,13 @@ const checkVisaRequirements = tool(
     const year = new Date().getFullYear();
     const dataset = lookupVisaCategory(passport_country, destination_country);
 
+    // Layer 1 (baseline) — try the live RapidAPI feed first; it's kicked
+    // off in parallel with layers 2 and 3 below since it's an independent
+    // network call. Falls back to the static dataset if RAPIDAPI_KEY isn't
+    // set, the free-tier quota is exhausted, or the countries can't be
+    // resolved to ISO codes — see visaRapidApi.js for details.
+    const rapidApiPromise = getRapidApiVisaData(passport_country, destination_country);
+
     // Layer 2 — THE ACTUAL FIX: dedicated, narrowly-worded searches for
     // recent nationality-specific suspensions/restrictions/notices.
     // - topic: "news" biases Tavily toward dated, current-events coverage
@@ -113,6 +121,7 @@ const checkVisaRequirements = tool(
       `${destination_country} visa requirements for ${passport_country} passport holders ` +
       `tourist visa fees documents application process ${year}`;
     const detailsResult = await safeSearch(detailsQuery, 6, { searchDepth: "advanced" });
+    const rapidApiResult = await rapidApiPromise;
 
     const splitSources = (result) =>
       result.ok
@@ -122,24 +131,40 @@ const checkVisaRequirements = tool(
           }
         : `Search failed: ${result.error}`;
 
-    const baseline = dataset.found
-      ? {
-          status: dataset.status,
-          visa_free_days: dataset.days || null,
-          source: "Deterministic lookup against a maintained visa-requirements dataset",
-          dataset_last_updated: dataset.datasetLastUpdated,
-        }
-      : null;
+    // Prefer the live RapidAPI feed for the baseline; fall back to the
+    // static dataset; if neither resolved, baseline is null and the agent
+    // is told (via `note` below) to lean more heavily on web search.
+    let baseline = null;
+    if (rapidApiResult.ok) {
+      baseline = toBaselineShape(rapidApiResult.data);
+    } else if (dataset.found) {
+      baseline = {
+        status: dataset.status,
+        visa_free_days: dataset.days || null,
+        source: "Deterministic lookup against a maintained visa-requirements dataset (fallback — RapidAPI unavailable: " +
+          rapidApiResult.reason + ")",
+        dataset_last_updated: dataset.datasetLastUpdated,
+      };
+    }
+
+    // If RapidAPI supplied a link to the official embassy/eVisa page and
+    // the Tavily-based practical_details search didn't already run (or
+    // even if it did), surface it separately so the agent can always cite
+    // a real official source, not just search snippets.
+    const practicalDetails = splitSources(detailsResult);
+    const officialLink =
+      rapidApiResult.ok && rapidApiResult.data.destination && rapidApiResult.data.destination.embassy_url;
 
     return JSON.stringify({
       passport: dataset.passportResolved || passport_country,
       destination: dataset.destinationResolved || destination_country,
       baseline_general_policy: baseline,
       ...(baseline === null && {
-        note: `Could not match "${passport_country}" and/or "${destination_country}" against the verified dataset (covers 199 recognized countries) — baseline relies on web search only for this pair.`,
+        note: `Could not resolve "${passport_country}" and/or "${destination_country}" via RapidAPI or the local dataset — baseline relies on web search only for this pair.`,
       }),
       recent_exceptions_check: splitSources(exceptionsResult),
-      practical_details: splitSources(detailsResult),
+      practical_details: practicalDetails,
+      ...(officialLink && { official_embassy_or_evisa_link: officialLink }),
       instructions_for_agent:
         "IMPORTANT — read recent_exceptions_check FIRST, before deciding what to tell the user. " +
         "baseline_general_policy is usually correct but reflects the DEFAULT/GENERAL policy, which can have " +

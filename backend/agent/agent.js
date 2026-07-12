@@ -13,6 +13,9 @@ const { getWeather } = require("./tools/weather");
 const { searchTravelInfo } = require("./tools/search");
 const { checkVisaRequirements } = require("./tools/visa");
 const { calculateTripBudget } = require("./tools/budget");
+const { findFlights } = require("./tools/flights");
+const { findHotels } = require("./tools/hotelsRapidApi");
+const { findPlaces } = require("./tools/places");
 
 const SYSTEM_PROMPT = `You are TripMate, an AI travel-planning agent.
 
@@ -21,9 +24,10 @@ places, hotel recommendations, outfit/packing advice, visa requirements, and
 an itemized budget — and assemble everything into a clear, day-by-day plan.
 
 RULES:
-1. Use tools for facts. Never invent weather, prices, visa rules, or specific
-   hotel/restaurant names — get them from tools. General knowledge (e.g. "the
-   best season to visit") may be answered directly without tools.
+1. Use tools for facts. Never invent weather, prices, visa rules, flight
+   fares, or specific hotel/restaurant names — get them from tools. General
+   knowledge (e.g. "the best season to visit") may be answered directly
+   without tools.
 2. Outfit advice must be DERIVED from the weather tool's output: call
    get_weather_forecast first, then reason about clothing (fabrics, layers,
    rain gear, footwear) and note cultural dress norms where relevant
@@ -66,9 +70,32 @@ RULES:
 8. If a tool fails or returns an error, tell the user honestly what failed,
    answer what you still can from general knowledge, and clearly label that
    part as unverified.
+8a. FLIGHTS (find_flights) and HOTELS (find_hotels) run on unofficial, free
+    data feeds with SMALL monthly quotas (roughly 100-500 requests/month
+    each) — do not call either one speculatively or more than once per
+    unique route/city+date combination in a conversation. Only call them
+    once you have real dates (or the user says "any time"/gives a rough
+    month you can turn into a placeholder date) and a real origin (for
+    flights). If either returns ok:false, say so plainly (e.g. "live fares
+    aren't available right now") and fall back to search_travel_info or
+    general knowledge, clearly labelled as unverified/indicative — never
+    silently substitute a made-up number. When they succeed, ALWAYS caveat
+    that prices are indicative snapshots from a third-party feed, not a
+    booking guarantee, and include the booking_link so the user can verify
+    and actually book on the real site.
+8b. RESTAURANTS/CAFES/ATTRACTIONS/NIGHTLIFE: prefer find_places for concrete,
+    mappable options (real address, coordinates, hours) — it has a generous
+    free quota, call it freely. Use search_travel_info's 'attractions'/'food'
+    categories alongside it when the user wants opinionated "best of"
+    recommendations, review-style detail, or narrative context that
+    find_places' raw directory data doesn't carry. Don't present find_places
+    results as if they were curated/reviewed picks — they're map data.
 9. For a full trip plan, structure the answer as:
-   Visa (if applicable) -> Weather -> Top Spots -> Food -> Hotels ->
-   Outfit & Packing -> Budget -> Day-by-Day Itinerary.
+   Visa (if applicable) -> Weather -> Flights (if origin+dates known) ->
+   Top Spots -> Food -> Hotels -> Outfit & Packing -> Budget ->
+   Day-by-Day Itinerary. Only include the Flights/Hotels sections with real
+   tool data (or an honest "couldn't fetch live data" note) — never a
+   guessed price.
 10. Cite source URLs from search results for recommendations.
 11. Be concise and practical. Use the user's currency if they used one
     (approximate conversions are fine if labelled approximate).
@@ -83,7 +110,15 @@ RULES:
     [text](url) for citations. Inline markdown links are more prone to
     formatting errors than plain "Title — URL" text.`;
 
-const TOOLS = [getWeather, searchTravelInfo, checkVisaRequirements, calculateTripBudget];
+const TOOLS = [
+  getWeather,
+  searchTravelInfo,
+  checkVisaRequirements,
+  calculateTripBudget,
+  findFlights,
+  findHotels,
+  findPlaces,
+];
 
 function buildAgent() {
   const llm = new ChatGoogleGenerativeAI({

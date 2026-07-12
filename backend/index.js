@@ -23,6 +23,16 @@ if (!process.env.TELEGRAM_BOT_TOKEN) {
   console.warn("[server] TELEGRAM_BOT_TOKEN not set — /webhook/telegram will accept requests but can't reply.");
 }
 
+// RAPIDAPI_KEY and GEOAPIFY_API_KEY are optional — visa/flights/hotels/places
+// tools fall back gracefully (dataset, search, or an honest "unavailable")
+// when either is missing, so this is a warning, not a fatal error.
+if (!process.env.RAPIDAPI_KEY) {
+  console.warn("[server] RAPIDAPI_KEY not set — visa baseline, find_flights, and find_hotels will fall back automatically.");
+}
+if (!process.env.GEOAPIFY_API_KEY) {
+  console.warn("[server] GEOAPIFY_API_KEY not set — find_places will be unavailable; the agent will fall back to search_travel_info.");
+}
+
 const app = express();
 app.use(express.json({ limit: "100kb" }));
 app.use(morgan("dev")); // request logging (rubric: logs implemented)

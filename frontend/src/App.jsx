@@ -28,6 +28,9 @@ const TOOL_LABELS = {
   search_travel_info: "Travel search",
   check_visa_requirements: "Visa check",
   calculate_trip_budget: "Budget calculator",
+  find_flights: "Flight search",
+  find_hotels: "Hotel search",
+  find_places: "Places nearby",
 };
 
 function ToolStub({ call }) {

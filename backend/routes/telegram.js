@@ -17,12 +17,15 @@
 const express = require("express");
 const { HumanMessage } = require("@langchain/core/messages");
 const { buildAgent } = require("../agent/agent");
+const sessionStore = require("../store/sessionStore");
 
 const router = express.Router();
 const agent = buildAgent();
 
-// One conversation history per Telegram chat, same idea as sessionId in /chat
-const sessions = new Map();
+// One conversation history per Telegram chat, same idea as sessionId in
+// /chat — and now backed by the SAME persistent store (see
+// store/sessionStore.js), so it survives restarts and shares its storage
+// layer with the web UI's sessions.
 const MAX_HISTORY_MESSAGES = 20;
 
 const TELEGRAM_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
@@ -218,7 +221,7 @@ router.post("/webhook/telegram", async (req, res) => {
     return;
   }
   if (text === "/reset") {
-    sessions.delete(sessionId);
+    sessionStore.resetHistory(sessionId);
     await sendTelegramMessage(chatId, "Fresh start! What trip should we plan?");
     return;
   }
@@ -227,7 +230,7 @@ router.post("/webhook/telegram", async (req, res) => {
   const stopTyping = startTypingLoop(chatId);
 
   try {
-    const history = sessions.get(sessionId) || [];
+    const history = sessionStore.getHistory(sessionId);
     const result = await agent.invoke({
       messages: [...history, new HumanMessage(text)],
     });
@@ -235,7 +238,7 @@ router.post("/webhook/telegram", async (req, res) => {
     const messages = result.messages || [];
     const reply = messages.length ? messages[messages.length - 1].content : "Sorry, I couldn't generate a reply.";
 
-    sessions.set(sessionId, messages.slice(-MAX_HISTORY_MESSAGES));
+    sessionStore.saveHistory(sessionId, messages.slice(-MAX_HISTORY_MESSAGES));
 
     console.log(`[telegram] chat=${chatId} took=${Date.now() - started}ms`);
     await sendTelegramMessage(chatId, reply);

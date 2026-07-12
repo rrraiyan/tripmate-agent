@@ -79,4 +79,4 @@ const getWeather = tool(
   }
 );
 
-module.exports = { getWeather };
+module.exports = { getWeather, geocode };

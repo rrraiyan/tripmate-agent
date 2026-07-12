@@ -11,12 +11,17 @@
 const express = require("express");
 const { HumanMessage, AIMessage } = require("@langchain/core/messages");
 const { buildAgent } = require("../agent/agent");
+const sessionStore = require("../store/sessionStore");
+const { rateLimit } = require("../middleware/rateLimit");
 
 const router = express.Router();
+router.use(rateLimit);
 const agent = buildAgent();
 
-// sessionId -> LangChain message array (humans, AIs, tool calls/results)
-const sessions = new Map();
+// Conversation history now persists to disk via sessionStore (see
+// store/sessionStore.js) instead of living only in a process-local Map —
+// so a Render restart/redeploy or a crash no longer wipes every user's
+// in-progress trip conversation.
 const MAX_HISTORY_MESSAGES = 20;
 
 router.post("/chat", async (req, res) => {
@@ -34,7 +39,7 @@ router.post("/chat", async (req, res) => {
     return res.status(400).json({ error: "message is too long (max 2000 characters)." });
   }
 
-  const history = sessions.get(sessionId) || [];
+  const history = sessionStore.getHistory(sessionId);
 
   try {
     const result = await agent.invoke({
@@ -51,7 +56,7 @@ router.post("/chat", async (req, res) => {
       .filter((m) => Array.isArray(m.tool_calls) && m.tool_calls.length)
       .flatMap((m) => m.tool_calls.map((tc) => ({ tool: tc.name, input: tc.args })));
 
-    sessions.set(sessionId, messages.slice(-MAX_HISTORY_MESSAGES));
+    sessionStore.saveHistory(sessionId, messages.slice(-MAX_HISTORY_MESSAGES));
 
     console.log(
       `[chat] session=${sessionId} tools=[${toolsUsed.map((t) => t.tool).join(", ") || "none"}] ` +
@@ -73,12 +78,12 @@ router.post("/chat", async (req, res) => {
 // Simple reset for demos: start a fresh conversation
 router.post("/chat/reset", (req, res) => {
   const { sessionId = "default" } = req.body || {};
-  sessions.delete(sessionId);
+  sessionStore.resetHistory(sessionId);
   res.json({ ok: true, sessionId });
 });
 
 /**
- * POST /chat/stream — same agent, same tools, same sessions Map as /chat,
+ * POST /chat/stream — same agent, same tools, same persistent sessionStore as /chat,
  * but streamed token-by-token over Server-Sent Events so the web UI feels
  * instant instead of showing a spinner for 5-10s. Used by the React frontend;
  * /chat stays plain request/response for curl, Postman, and the grading tests.
@@ -110,7 +115,7 @@ router.post("/chat/stream", async (req, res) => {
   });
   const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 
-  const history = sessions.get(sessionId) || [];
+  const history = sessionStore.getHistory(sessionId);
   const toolsUsed = [];
   let buf = "";
 
@@ -154,7 +159,7 @@ router.post("/chat/stream", async (req, res) => {
     // follow-up questions and keeps history small; /chat's non-streaming
     // path still keeps the full message trace for its own sessions.
     const nextHistory = [...history, new HumanMessage(message.trim()), new AIMessage(buf)];
-    sessions.set(sessionId, nextHistory.slice(-MAX_HISTORY_MESSAGES));
+    sessionStore.saveHistory(sessionId, nextHistory.slice(-MAX_HISTORY_MESSAGES));
 
     console.log(
       `[chat/stream] session=${sessionId} tools=[${toolsUsed.map((t) => t.tool).join(", ") || "none"}] ` +

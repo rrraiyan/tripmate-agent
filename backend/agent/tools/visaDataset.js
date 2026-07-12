@@ -124,4 +124,16 @@ function lookupVisaCategory(passportCountry, destinationCountry) {
   };
 }
 
-module.exports = { lookupVisaCategory, DATASET_LAST_UPDATED };
+// Resolves a user-provided country name/alias to its ISO 3166-1 alpha-2
+// code (e.g. "Bangladesh" / "bangladesh" -> "BD"). Reuses the exact same
+// name/alias resolution as lookupVisaCategory above so "USA", "the UK",
+// etc. resolve consistently everywhere in the codebase — added for the
+// RapidAPI visa integration (visaRapidApi.js), which needs alpha-2 codes
+// rather than full names.
+function resolveCountryCode(input) {
+  const name = resolveCountryName(input);
+  if (!name) return null;
+  return nameToCode[name.toLowerCase()] || null;
+}
+
+module.exports = { lookupVisaCategory, resolveCountryCode, DATASET_LAST_UPDATED };
