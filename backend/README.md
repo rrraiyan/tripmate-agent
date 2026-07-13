@@ -2,9 +2,9 @@
 
 An AI Agent that plans trips end-to-end: **visa requirements, weather, top spots, popular food places, hotel recommendations, outfit/packing advice, an itemized budget, and a day-by-day itinerary** — through a single `/chat` API, a web chat UI, and a Telegram bot, all sharing one agent.
 
-Built for the AI Agent Project (Node.js + Express + LangChain), backend-first as required.
+Built for end-to-end trip planning.
 
-## Architecture (the handout's mental model, mapped to this code)
+## Architecture 
 
 ```
 User request (POST /chat)
@@ -36,7 +36,7 @@ Final answer (JSON: reply + toolsUsed + sessionId)
 
 See "Flights, hotels & places (v5)" below for why each of these three was chosen, their honest reliability caveats, and how they fall back.
 
-### Folder structure (per handout section 5)
+### Folder structure 
 
 ```
 backend/
@@ -107,7 +107,7 @@ Per-session memory means follow-ups work ("Do I need a visa for Thailand?" → "
 - **`find_hotels`** calls the **"Booking.com" (DataCrawler)** listing on RapidAPI (`agent/tools/hotelsRapidApi.js`) — same rationale: Booking.com's official API is partner-gated. Two-step lookup (`searchDestination` → `searchHotels`), returning name, star class, review score, and total price for the top-rated options plus a real Booking.com search link.
 - **`find_places`** calls **Geoapify Places** directly (`agent/tools/places.js`) — **not** RapidAPI. This was a deliberate choice: RapidAPI's restaurant/POI listings are unofficial scrapers (Yelp, Google Maps, etc.) with free tiers usually capped at a few hundred requests/month and shakier ToS standing, whereas Geoapify runs its own official Places API on OpenStreetMap data with a free tier of **3,000 requests/day** (~90k/month) and no credit card — an order of magnitude more headroom for something the product needs on nearly every request. It reuses `weather.js`'s geocoder so city resolution doesn't burn a second lookup.
 
-**Be honest about what these are.** All three are real live data, not invented numbers — but `find_flights` and `find_hotels` sit on top of *unofficial* feeds (not direct Skyscanner/Booking.com partnerships), so prices are indicative snapshots, not booking guarantees; the tools' own `note` fields say this explicitly and the system prompt (rule 8a) requires the agent to pass that caveat through to the user, along with the real booking link so they can verify and actually complete the purchase there. This product is now "search + verified real links", not full self-checkout booking — that would require a formal OTA/GDS partnership (Duffel, Booking.com Partner Hub, etc.), which is out of reach on a free-tier, no-business-agreement setup. That's the honest boundary of "end-to-end" here.
+**Let's dive into what these are.** All three are real live data, not invented numbers — but `find_flights` and `find_hotels` sit on top of *unofficial* feeds (not direct Skyscanner/Booking.com partnerships), so prices are indicative snapshots, not booking guarantees; the tools' own `note` fields say this explicitly and the system prompt (rule 8a) requires the agent to pass that caveat through to the user, along with the real booking link so they can verify and actually complete the purchase there. This product is now "search + verified real links", not full self-checkout booking — that would require a formal OTA/GDS partnership (Duffel, Booking.com Partner Hub, etc.), which is out of reach on a free-tier, no-business-agreement setup. That's the honest boundary of "end-to-end" here.
 
 **Free-tier quotas are small and that's a real constraint, not a footnote.** Sky Scrapper and the Booking.com RapidAPI listing both report free tiers in the ~100-500 requests/month range (RapidAPI plan limits shift without much notice — check your own dashboard after subscribing). To make that survivable: airport/destination ID lookups are cached for 30 days (they don't change), flight search results for 6 hours, hotel search results for 24 hours (`store/cache.js`, the same TTL-cache module the visa integration uses) — this turns "1 API call per question" into roughly "1 call per unique route or city+date-range per cache window". The system prompt also explicitly tells the agent not to call these speculatively. If a quota runs out mid-month, both tools return `{ok: false, reason}` and the agent is instructed to say so plainly and fall back to `search_travel_info`/general knowledge — never to invent a fare or room rate.
 
@@ -117,13 +117,13 @@ Per-session memory means follow-ups work ("Do I need a visa for Thailand?" → "
 
 **Visa accuracy hardening (v4 — live RapidAPI baseline):** `check_visa_requirements`'s baseline layer now calls the [Travel Buddy Visa Requirements API](https://rapidapi.com/TravelBuddyAI/api/visa-requirement) on RapidAPI (`agent/tools/visaRapidApi.js`) instead of relying solely on the bundled static dataset — a live, daily-updated feed covering 200 passports/211 destinations, with structured primary/secondary visa category, stay duration, mandatory pre-arrival registration (e-Arrival etc.), and real embassy/eVisa links. Set `RAPIDAPI_KEY` in `.env` (free tier: ~120-200 requests/month) to enable it; if unset, unauthorized, or the free quota is exhausted, the tool automatically falls back to the old static dataset — this is additive, never a hard dependency. Results are cached to disk for 48h (`store/cache.js`) since visa categories don't change day to day, which stretches the free quota considerably. **The recent-exceptions news search (layer 2, the actual fix for the Cambodia/Bangladesh case above) is unchanged and still runs and is still checked first** — RapidAPI's curated dataset is much better than a static file, but it's still not the same thing as scanning breaking news for a narrow, nationality-specific restriction announced last week.
 
-**Persistent memory (new):** conversation history for both the web UI and the Telegram bot now survives restarts — `store/sessionStore.js` persists every session to disk (`backend/data/store/sessions.json`) instead of living only in a process-local `Map`, which previously reset on every deploy/crash/Render sleep-wake cycle. Both routes share the same underlying store (keyed by `sessionId`), so a future "link your Telegram" feature could unify a user's memory across channels without touching this layer. This is a deliberate stepping stone, not the end state — a single JSON file works for a single-instance deploy but not multiple instances or heavy load; the next step is swapping `store/jsonStore.js`'s internals for a real database (Postgres) without changing any calling code, since every route only touches the small get/set/delete API.
+**Persistent memory:** conversation history for both the web UI and the Telegram bot now survives restarts — `store/sessionStore.js` persists every session to disk (`backend/data/store/sessions.json`) instead of living only in a process-local `Map`, which previously reset on every deploy/crash/Render sleep-wake cycle. Both routes share the same underlying store (keyed by `sessionId`), so a future "link your Telegram" feature could unify a user's memory across channels without touching this layer. This is a deliberate stepping stone, not the end state — a single JSON file works for a single-instance deploy but not multiple instances or heavy load; the next step is swapping `store/jsonStore.js`'s internals for a real database (Postgres) without changing any calling code, since every route only touches the small get/set/delete API.
 
-**Rate limiting (new):** `/chat` and `/chat/stream` are now rate-limited per IP (`middleware/rateLimit.js`, default 30 requests/minute, configurable via `RATE_LIMIT_PER_MINUTE`) — previously these endpoints had no protection at all, so anyone who found the public URL could run up the Gemini/Tavily/RapidAPI bills behind them. Simple in-memory fixed-window limiter, no new dependency; fine for a single-instance deploy.
+**Rate limiting:** `/chat` and `/chat/stream` are now rate-limited per IP (`middleware/rateLimit.js`, default 30 requests/minute, configurable via `RATE_LIMIT_PER_MINUTE`) — previously these endpoints had no protection at all, so anyone who found the public URL could run up the Gemini/Tavily/RapidAPI bills behind them. Simple in-memory fixed-window limiter, no new dependency; fine for a single-instance deploy.
 
 **Render free-tier cold starts:** free instances sleep after ~15 minutes idle and take 30-60s to wake up — bad on demo day. `.github/workflows/keep-warm.yml` pings `/health` every 10 minutes via GitHub Actions to keep it warm; add a `RENDER_APP_URL` repo secret (see the workflow file's comments) after you deploy.
 
-## Testing (handout section 7 — all four scenarios)
+## Testing 
 
 ```bash
 ./tests/demo_tests.sh                # or import the Postman collection
@@ -158,7 +158,7 @@ Optional: set `TELEGRAM_ALLOWED_CHAT_IDS` (comma-separated chat IDs) in `.env`/R
 
 Notes: each Telegram chat gets its own conversation memory, separate from the web UI's sessions. Non-text messages (stickers, photos) are silently ignored rather than erroring. Replies over Telegram's 4096-character limit are trimmed automatically. `/start` sends a welcome message instead of hitting the agent; `/reset` clears that chat's memory (mirrors the web UI's "New trip" button). While the agent is thinking, the bot shows Telegram's native "typing…" indicator (re-sent every 4s, since Telegram only holds it for ~5s per call) instead of leaving the user staring at silence.
 
-## Deploying to Render (free public URL for demo day)
+## Deploying to Render (free public URL)
 
 1. Push this repo to GitHub (`.env` is git-ignored — good).
 2. Render → New → Web Service → connect the repo.
@@ -167,7 +167,7 @@ Notes: each Telegram chat gets its own conversation memory, separate from the we
 5. Test `https://<your-app>.onrender.com/health`. Free instances sleep — open `/health` 5 minutes before your slot to warm it up.
 6. If using Telegram, run the `setWebhook` curl command from the section above once, pointing at this Render URL.
 
-## Explaining the flow end-to-end (for Q&A — every member should know this)
+## Explaining the flow end-to-end 
 
 1. Express receives POST /chat and validates input (`routes/chat.js`).
 2. The LangChain agent gets the message plus session history.
@@ -176,7 +176,6 @@ Notes: each Telegram chat gets its own conversation memory, separate from the we
 5. The model loops (more tools) or writes the final answer.
 6. The route logs which tools ran and returns `reply + toolsUsed`.
 
-Likely Q&A questions: *Why is the budget a tool and not the LLM?* (LLMs are unreliable at arithmetic; tools are deterministic and auditable.) *What happens if Tavily is down?* (Tool error is fed back to the model; it answers from general knowledge and says so — test 4.) *Why does it ask for my passport?* (The visa tool's schema makes passport_country required, so the model must obtain it before it can call the tool.) *Why build both a web UI and a Telegram bot?* (Two front ends, one brain — proves the agent logic is genuinely decoupled from any one interface, and Telegram is a realistic channel for a travel assistant people would actually use.)
 
 ## Frontend (React + Vite)
 
