@@ -1,5 +1,5 @@
 #!/bin/bash
-# TripMate — the 4 test scenarios required by the project handout (section 7).
+# TripMate — scripted test scenarios against a running server (needs real API keys).
 # Usage: ./tests/demo_tests.sh [BASE_URL]   (default http://localhost:3000)
 BASE="${1:-http://localhost:3000}"
 H="Content-Type: application/json"
