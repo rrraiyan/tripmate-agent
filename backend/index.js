@@ -7,16 +7,17 @@ require("dotenv").config();
 const express = require("express");
 const morgan = require("morgan");
 
-const chatRouter = require("./routes/chat");
-const telegramRouter = require("./routes/telegram");
-const { TOOL_NAMES } = require("./agent/agent");
-
-// Fail fast with a clear message if keys are missing
+// Fail fast with a clear message if keys are missing. This must run before the
+// route modules are required, because they build the Gemini client at import time.
 const missing = ["GEMINI_API_KEY", "TAVILY_API_KEY"].filter((k) => !process.env[k]);
 if (missing.length) {
   console.error(`Missing environment variables: ${missing.join(", ")}. Copy .env.example to .env and fill them in.`);
   process.exit(1);
 }
+
+const chatRouter = require("./routes/chat");
+const telegramRouter = require("./routes/telegram");
+const { TOOL_NAMES } = require("./agent/agent");
 
 // TELEGRAM_BOT_TOKEN is optional — the app still runs fine for web chat / API use without it.
 if (!process.env.TELEGRAM_BOT_TOKEN) {
@@ -35,9 +36,9 @@ if (!process.env.GEOAPIFY_API_KEY) {
 
 const app = express();
 app.use(express.json({ limit: "100kb" }));
-app.use(morgan("dev")); // request logging (rubric: logs implemented)
+app.use(morgan("dev")); // request logging
 
-// Health check — useful for Render and for demo-day sanity checks
+// Health check — useful for Render and for quick sanity checks
 app.get("/health", (req, res) => {
   res.json({
     status: "ok",
