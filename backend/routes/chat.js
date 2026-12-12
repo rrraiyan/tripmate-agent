@@ -1,5 +1,5 @@
 /**
- * POST /chat — the single API endpoint required by the handout.
+ * POST /chat — the main JSON API endpoint.
  *
  * Body:    { "message": "...", "sessionId": "optional-string" }
  * Returns: { reply, toolsUsed, sessionId }
@@ -28,11 +28,11 @@ router.post("/chat", async (req, res) => {
   const started = Date.now();
   const { message, sessionId = "default" } = req.body || {};
 
-  // --- input validation (the required "invalid input" failure scenario) ---
+  // --- input validation (the "invalid input" failure scenario) ---
   if (!message || typeof message !== "string" || !message.trim()) {
     return res.status(400).json({
       error: "Request body must include a non-empty string field 'message'.",
-      example: { message: "Plan a 4-day trip to Bangkok for 2 people", sessionId: "team09" },
+      example: { message: "Plan a 4-day trip to Bangkok for 2 people", sessionId: "my-trip" },
     });
   }
   if (message.length > 2000) {
@@ -65,7 +65,7 @@ router.post("/chat", async (req, res) => {
 
     return res.json({ reply, toolsUsed, sessionId });
   } catch (err) {
-    // --- the required "API error" failure scenario, handled gracefully ---
+    // --- the "API error" failure scenario, handled gracefully ---
     console.error(`[chat] session=${sessionId} ERROR after ${Date.now() - started}ms:`, err.message);
     return res.status(502).json({
       error: "The agent hit a problem while processing your request.",
@@ -86,7 +86,7 @@ router.post("/chat/reset", (req, res) => {
  * POST /chat/stream — same agent, same tools, same persistent sessionStore as /chat,
  * but streamed token-by-token over Server-Sent Events so the web UI feels
  * instant instead of showing a spinner for 5-10s. Used by the React frontend;
- * /chat stays plain request/response for curl, Postman, and the grading tests.
+ * /chat stays plain request/response for curl, Postman, and tests/demo_tests.sh.
  *
  * Events sent: "tool_start" (agent decided to call a tool), "token" (a chunk
  * of the final answer), "done" (final reply + toolsUsed + sessionId), and
@@ -100,7 +100,7 @@ router.post("/chat/stream", async (req, res) => {
   if (!message || typeof message !== "string" || !message.trim()) {
     return res.status(400).json({
       error: "Request body must include a non-empty string field 'message'.",
-      example: { message: "Plan a 4-day trip to Bangkok for 2 people", sessionId: "team09" },
+      example: { message: "Plan a 4-day trip to Bangkok for 2 people", sessionId: "my-trip" },
     });
   }
   if (message.length > 2000) {

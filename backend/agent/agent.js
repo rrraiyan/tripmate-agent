@@ -1,7 +1,7 @@
 /**
  * Trip Planner Agent — LangChain (v1) tool-calling agent on Google Gemini.
  *
- * Flow (matches the handout's mental model):
+ * Flow:
  *   user request -> agent controller (LangChain) -> LLM reasoning (Gemini)
  *   -> tool decision -> tool execution -> observation -> final answer
  */

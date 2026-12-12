@@ -1,11 +1,11 @@
 /**
  * Trip Budget Calculator — CUSTOM tool (pure JavaScript, no external API).
  *
- * This is the tool to highlight in the demo Q&A: the LLM extracts
+ * This tool shows the split of work in the agent: the LLM extracts
  * structured arguments from natural language ("4 days, 2 people, Bangkok,
  * mid-range") and this function does deterministic math the LLM cannot
  * be trusted to do reliably. Daily-rate table is a transparent heuristic
- * by destination tier — easy to explain and easy to defend.
+ * by destination tier — easy to explain and easy to check.
  */
 
 const { tool } = require("@langchain/core/tools");

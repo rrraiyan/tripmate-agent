@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 
 const SESSION_ID = "web-" + Math.random().toString(36).slice(2, 9);
 
-// The four scenarios from the project handout, as clickable tickets.
+// Four example scenarios, as clickable tickets.
 const SUGGESTIONS = [
   {
     tag: "NO TOOL",

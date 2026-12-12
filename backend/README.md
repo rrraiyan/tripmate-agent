@@ -63,7 +63,7 @@ backend/
  │   ├─ chat.js             POST /chat, sessions, logging, error handling
  │   └─ telegram.js         POST /webhook/telegram — same agent, via Telegram
  ├─ tests/
- │   ├─ demo_tests.sh       all required test scenarios via curl
+ │   ├─ demo_tests.sh       the test scenarios via curl
  │   └─ TripMate.postman_collection.json
  ├─ index.js                Express entry, /health, logging
  ├─ .env                    your keys (git-ignored)
@@ -75,7 +75,7 @@ backend/
 ```bash
 cd backend
 npm install
-cp .env.example .env    # then paste your keys (a working .env is already included)
+cp .env.example .env    # then paste your keys
 npm start
 ```
 
@@ -88,12 +88,12 @@ Optional keys (each tool degrades gracefully without them — see ".env.example"
 ## API
 
 `POST /chat` — body `{"message": "...", "sessionId": "optional"}` → `{"reply", "toolsUsed", "sessionId"}`.
-`toolsUsed` lists every tool call the agent made with its arguments — show this on the projector to prove agentic behaviour.
+`toolsUsed` lists every tool call the agent made with its arguments, so you can see which tools the agent chose.
 Per-session memory means follow-ups work ("Do I need a visa for Thailand?" → "I have a Bangladeshi passport").
 `POST /chat/reset` clears a session. `GET /health` for sanity checks and Render.
 `POST /webhook/telegram` — same agent, same tools, driven by Telegram instead of the web UI. See "Telegram bot" section below.
 
-`POST /chat/stream` — the web UI uses this instead of plain `/chat`: same input/agent/tools, but streamed token-by-token over Server-Sent Events instead of waiting for the full reply. Events: `tool_start` (agent picked a tool, with its arguments), `token` (a chunk of the answer), `done` (final `reply` + `toolsUsed` + `sessionId`), `error`. `/chat` is left untouched and still returns plain JSON — that's what `demo_tests.sh`, Postman, and curl should keep using for grading, since streaming responses are awkward to test that way.
+`POST /chat/stream` — the web UI uses this instead of plain `/chat`: same input/agent/tools, but streamed token-by-token over Server-Sent Events instead of waiting for the full reply. Events: `tool_start` (agent picked a tool, with its arguments), `token` (a chunk of the answer), `done` (final `reply` + `toolsUsed` + `sessionId`), `error`. `/chat` is left untouched and still returns plain JSON — that's what `demo_tests.sh`, Postman, and curl should keep using, since streaming responses are awkward to test that way.
 
 **Reliability:** the weather/search/visa tools retry automatically (`agent/tools/_retry.js`) on network errors and on HTTP 429/5xx from Open-Meteo or Tavily, with a short backoff, before giving up and letting the agent fall back to general knowledge (see rule 5 in the system prompt). This was tested live against a real rate-limit during development.
 
@@ -121,7 +121,7 @@ Per-session memory means follow-ups work ("Do I need a visa for Thailand?" → "
 
 **Rate limiting:** `/chat` and `/chat/stream` are now rate-limited per IP (`middleware/rateLimit.js`, default 30 requests/minute, configurable via `RATE_LIMIT_PER_MINUTE`) — previously these endpoints had no protection at all, so anyone who found the public URL could run up the Gemini/Tavily/RapidAPI bills behind them. Simple in-memory fixed-window limiter, no new dependency; fine for a single-instance deploy.
 
-**Render free-tier cold starts:** free instances sleep after ~15 minutes idle and take 30-60s to wake up — bad on demo day. `.github/workflows/keep-warm.yml` pings `/health` every 10 minutes via GitHub Actions to keep it warm; add a `RENDER_APP_URL` repo secret (see the workflow file's comments) after you deploy.
+**Render free-tier cold starts:** free instances sleep after ~15 minutes idle and take 30-60s to wake up. `.github/workflows/keep-warm.yml` pings `/health` every 10 minutes via GitHub Actions to keep it warm; add a `RENDER_APP_URL` repo secret (see the workflow file's comments) after you deploy.
 
 ## Testing 
 
@@ -179,7 +179,7 @@ Notes: each Telegram chat gets its own conversation memory, separate from the we
 
 ## Frontend (React + Vite)
 
-A chat UI lives in `frontend/`: suggested-prompt tickets for the four required test scenarios, streamed responses (text appears token-by-token via `/chat/stream`, not a spinner-then-wall-of-text), tool calls rendering live as **boarding-pass stubs** the instant the agent decides to use them, and a per-response footer showing tool count + response time.
+A chat UI lives in `frontend/`: suggested-prompt tickets for four test scenarios, streamed responses (text appears token-by-token via `/chat/stream`, not a spinner-then-wall-of-text), tool calls rendering live as **boarding-pass stubs** the instant the agent decides to use them, and a per-response footer showing tool count + response time.
 
 ```bash
 # development (hot reload; API proxied to localhost:3000)
