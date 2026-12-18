@@ -1,5 +1,7 @@
 # TripMate
 
+[![CI](https://github.com/rrraiyan/tripmate-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/rrraiyan/tripmate-agent/actions/workflows/ci.yml)
+
 TripMate is a travel-planning agent. You describe a trip in plain English and a Gemini model, running in a LangChain tool-calling loop, decides which tools to call (weather, visa rules, places, flights, hotels, web search, a budget calculator), reads their results and writes the plan from that data. The same agent answers through a web chat UI, a JSON API and an optional Telegram bot.
 
 Live demo: https://tripmate-agent.onrender.com (free hosting; the first request after a quiet period can take about 30 to 60 seconds while the server wakes up).
