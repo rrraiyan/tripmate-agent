@@ -7,13 +7,15 @@
  *   3. Sends the agent's reply back to the user via Telegram's API
  *
  * One-time setup after deploying, run once from your own terminal
- * (replace <TOKEN> and <YOUR_RENDER_URL>):
+ * (replace <TOKEN>, <YOUR_RENDER_URL> and <SECRET>, the value of
+ * TELEGRAM_WEBHOOK_SECRET):
  *
- *   curl "https://api.telegram.org/bot<TOKEN>/setWebhook?url=<YOUR_RENDER_URL>/webhook/telegram"
+ *   curl "https://api.telegram.org/bot<TOKEN>/setWebhook?url=<YOUR_RENDER_URL>/webhook/telegram&secret_token=<SECRET>"
  *
  * Requires TELEGRAM_BOT_TOKEN in .env (get it from @BotFather on Telegram).
  */
 
+const crypto = require("crypto");
 const express = require("express");
 const { HumanMessage } = require("@langchain/core/messages");
 const { buildAgent } = require("../agent/agent");
@@ -38,6 +40,20 @@ const ALLOWED_CHAT_IDS = (process.env.TELEGRAM_ALLOWED_CHAT_IDS || "")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
+
+// --- Webhook authentication ---
+// When TELEGRAM_WEBHOOK_SECRET is set, only requests carrying Telegram's
+// X-Telegram-Bot-Api-Secret-Token header with that value are processed.
+// Telegram adds the header itself once the webhook is registered with
+// secret_token, so bot users are unaffected; forged requests get a 401.
+const WEBHOOK_SECRET = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+
+function hasValidSecret(req) {
+  if (!WEBHOOK_SECRET) return true;
+  const given = Buffer.from(String(req.get("X-Telegram-Bot-Api-Secret-Token") || ""));
+  const expected = Buffer.from(WEBHOOK_SECRET);
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+}
 
 function isAllowed(chatId) {
   if (ALLOWED_CHAT_IDS.length === 0) return true; // no allowlist configured = open to everyone
@@ -195,6 +211,11 @@ const WELCOME_MESSAGE =
   "Send /reset any time to start a fresh conversation.";
 
 router.post("/webhook/telegram", async (req, res) => {
+  if (!hasValidSecret(req)) {
+    console.warn("[telegram] rejected webhook request with a missing or wrong secret token");
+    return res.sendStatus(401);
+  }
+
   // Respond to Telegram right away — it doesn't wait for the agent to finish.
   res.sendStatus(200);
 

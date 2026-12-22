@@ -98,3 +98,47 @@ test("server with dummy keys serves /health and validates /chat", async (t) => {
   assert.equal(chat.status, 400);
   assert.match((await chat.json()).error, /non-empty string field 'message'/);
 });
+
+test("telegram webhook rejects requests without the secret token", async (t) => {
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, [INDEX], {
+    cwd: CWD,
+    env: {
+      ...envWithout("GOOGLE_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_CHAT_IDS"),
+      GEMINI_API_KEY: "dummy",
+      TAVILY_API_KEY: "dummy",
+      TELEGRAM_WEBHOOK_SECRET: "test_secret-123",
+      PORT: String(port),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  child.stdout.on("data", (d) => (output += d));
+  child.stderr.on("data", (d) => (output += d));
+  t.after(() => child.kill());
+
+  let health;
+  for (let i = 0; i < 60 && !health; i++) {
+    if (child.exitCode !== null) break;
+    try {
+      health = await fetch(`${base}/health`);
+    } catch {
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  assert.ok(health, `server did not start. Output:\n${output}`);
+
+  // A sticker update is ignored after authentication, so the agent is never called.
+  const update = JSON.stringify({ message: { chat: { id: 1 }, sticker: {} } });
+  const post = (headers) =>
+    fetch(`${base}/webhook/telegram`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: update,
+    });
+
+  assert.equal((await post({})).status, 401);
+  assert.equal((await post({ "X-Telegram-Bot-Api-Secret-Token": "wrong" })).status, 401);
+  assert.equal((await post({ "X-Telegram-Bot-Api-Secret-Token": "test_secret-123" })).status, 200);
+});

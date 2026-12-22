@@ -24,6 +24,10 @@ if (!process.env.TELEGRAM_BOT_TOKEN) {
   console.warn("[server] TELEGRAM_BOT_TOKEN not set — /webhook/telegram will accept requests but can't reply.");
 }
 
+if (process.env.TELEGRAM_BOT_TOKEN && !process.env.TELEGRAM_WEBHOOK_SECRET) {
+  console.warn("[server] TELEGRAM_WEBHOOK_SECRET not set — /webhook/telegram accepts requests from any sender.");
+}
+
 // RAPIDAPI_KEY and GEOAPIFY_API_KEY are optional — visa/flights/hotels/places
 // tools fall back gracefully (dataset, search, or an honest "unavailable")
 // when either is missing, so this is a warning, not a fatal error.
