@@ -20,6 +20,7 @@ const express = require("express");
 const { HumanMessage } = require("@langchain/core/messages");
 const { buildAgent } = require("../agent/agent");
 const sessionStore = require("../store/sessionStore");
+const { rateLimit, hit } = require("../middleware/rateLimit");
 
 const router = express.Router();
 const agent = buildAgent();
@@ -210,6 +211,10 @@ const WELCOME_MESSAGE =
   '"I have a Bangladeshi passport, plan a 4-day trip to Bangkok for 2 people under $600."\n\n' +
   "Send /reset any time to start a fresh conversation.";
 
+// Chat IDs can only be trusted once requests are authenticated; until then the
+// webhook is limited by address, like /chat.
+if (!WEBHOOK_SECRET) router.use("/webhook/telegram", rateLimit);
+
 router.post("/webhook/telegram", async (req, res) => {
   if (!hasValidSecret(req)) {
     console.warn("[telegram] rejected webhook request with a missing or wrong secret token");
@@ -244,6 +249,12 @@ router.post("/webhook/telegram", async (req, res) => {
   if (text === "/reset") {
     sessionStore.resetHistory(sessionId);
     await sendTelegramMessage(chatId, "Fresh start! What trip should we plan?");
+    return;
+  }
+
+  const waitSec = WEBHOOK_SECRET ? hit(sessionId) : 0;
+  if (waitSec) {
+    await sendTelegramMessage(chatId, `You're sending messages quickly! Please wait ${waitSec}s and try again.`);
     return;
   }
 

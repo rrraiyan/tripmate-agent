@@ -34,7 +34,7 @@ browser / curl / Telegram
         ▼
 Express server (backend/index.js)
   ├─ POST /chat, /chat/stream, /chat/reset   routes/chat.js   (rate-limited per IP)
-  ├─ POST /webhook/telegram                  routes/telegram.js
+  ├─ POST /webhook/telegram                  routes/telegram.js (rate-limited; per chat once the webhook secret is set)
   ├─ GET  /health
   └─ static files from frontend/dist (React + Vite UI)
         │
@@ -91,7 +91,7 @@ cd backend
 npm test
 ```
 
-They start the server with dummy keys and check that `GET /health` lists the seven tools and that `POST /chat` with an empty message returns 400, check that starting with no keys exits with the friendly message, check that the Telegram webhook rejects requests without its secret token, and unit-test the budget calculator.
+They start the server with dummy keys and check that `GET /health` lists the seven tools and that `POST /chat` with an empty message returns 400, check that starting with no keys exits with the friendly message, check that the Telegram webhook rejects requests without its secret token, check that each visitor and Telegram chat gets its own rate limit, check that conversations stay private to their owner, and unit-test the budget calculator.
 
 `backend/tests/demo_tests.sh` (and the Postman collection next to it) sends real questions to the agent, so it needs a running server with real keys. It is a bash script; on Windows run it from Git Bash:
 
@@ -109,7 +109,7 @@ cd backend
 { "message": "Budget for 4 days in Bangkok for 2 people, midrange", "sessionId": "my-session" }
 ```
 
-`sessionId` is optional (default `"default"`); reuse it for follow-up questions. The response has this shape (values below are illustrative):
+`sessionId` is optional: without one, a new conversation starts and the response returns its ID. Send that ID back for follow-up questions. The response has this shape (values below are illustrative):
 
 ```json
 {

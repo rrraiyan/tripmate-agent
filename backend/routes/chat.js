@@ -8,6 +8,7 @@
  * questions ("what about the weather there?") work during the demo.
  */
 
+const { randomUUID } = require("node:crypto");
 const express = require("express");
 const { HumanMessage, AIMessage } = require("@langchain/core/messages");
 const { buildAgent } = require("../agent/agent");
@@ -15,7 +16,17 @@ const sessionStore = require("../store/sessionStore");
 const { rateLimit } = require("../middleware/rateLimit");
 
 const router = express.Router();
-router.use(rateLimit);
+router.use("/chat", rateLimit);
+
+// Conversations are private to whoever holds the sessionId. Telegram's IDs are built
+// from chat IDs, which other people can know, so the web API does not accept them.
+router.use("/chat", (req, res, next) => {
+  if (String((req.body || {}).sessionId).startsWith("telegram:")) {
+    return res.status(400).json({ error: "sessionId must not start with 'telegram:'." });
+  }
+  next();
+});
+
 const agent = buildAgent();
 
 // Conversation history now persists to disk via sessionStore (see
@@ -26,7 +37,8 @@ const MAX_HISTORY_MESSAGES = 20;
 
 router.post("/chat", async (req, res) => {
   const started = Date.now();
-  const { message, sessionId = "default" } = req.body || {};
+  const { message } = req.body || {};
+  const sessionId = (req.body || {}).sessionId || randomUUID();
 
   // --- input validation (the "invalid input" failure scenario) ---
   if (!message || typeof message !== "string" || !message.trim()) {
@@ -95,7 +107,8 @@ router.post("/chat/reset", (req, res) => {
  */
 router.post("/chat/stream", async (req, res) => {
   const started = Date.now();
-  const { message, sessionId = "default" } = req.body || {};
+  const { message } = req.body || {};
+  const sessionId = (req.body || {}).sessionId || randomUUID();
 
   if (!message || typeof message !== "string" || !message.trim()) {
     return res.status(400).json({

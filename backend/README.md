@@ -58,7 +58,7 @@ backend/
  │   ├─ sessionStore.js     conversation history, built on jsonStore
  │   └─ cache.js            generic TTL cache, built on jsonStore (visa/flights/hotels/places)
  ├─ middleware/
- │   └─ rateLimit.js        per-IP fixed-window rate limiter
+ │   └─ rateLimit.js        fixed-window rate limiter, per visitor or Telegram chat
  ├─ routes/
  │   ├─ chat.js             POST /chat, sessions, logging, error handling
  │   └─ telegram.js         POST /webhook/telegram — same agent, via Telegram
@@ -87,7 +87,7 @@ Optional keys (each tool degrades gracefully without them — see ".env.example"
 
 ## API
 
-`POST /chat` — body `{"message": "...", "sessionId": "optional"}` → `{"reply", "toolsUsed", "sessionId"}`.
+`POST /chat` — body `{"message": "...", "sessionId": "optional"}` → `{"reply", "toolsUsed", "sessionId"}`. Send the returned `sessionId` back to continue the conversation.
 `toolsUsed` lists every tool call the agent made with its arguments, so you can see which tools the agent chose.
 Per-session memory means follow-ups work ("Do I need a visa for Thailand?" → "I have a Bangladeshi passport").
 `POST /chat/reset` clears a session. `GET /health` for sanity checks and Render.
@@ -117,9 +117,9 @@ All three return live data. `find_flights` and `find_hotels` use unofficial feed
 
 **Visa accuracy (live baseline):** `check_visa_requirements`'s baseline layer calls the [Travel Buddy Visa Requirements API](https://rapidapi.com/TravelBuddyAI/api/visa-requirement) on RapidAPI (`agent/tools/visaRapidApi.js`) instead of relying solely on the bundled static dataset — a live, daily-updated feed covering 200 passports/211 destinations, with structured primary/secondary visa category, stay duration, mandatory pre-arrival registration (e-Arrival etc.), and real embassy/eVisa links. Set `RAPIDAPI_KEY` in `.env` (free tier: ~120-200 requests/month) to enable it; if unset, unauthorized, or the free quota is exhausted, the tool automatically falls back to the static dataset. Results are cached to disk for 48h (`store/cache.js`) since visa categories don't change day to day, which stretches the free quota considerably. **The recent-exceptions news search (layer 2, which covers the Cambodia/Bangladesh case above) always runs and is checked first** — RapidAPI's curated dataset is much better than a static file, but it's still not the same thing as scanning breaking news for a narrow, nationality-specific restriction announced last week.
 
-**Persistent memory:** conversation history for both the web UI and the Telegram bot is saved to disk (`store/sessionStore.js`, `backend/data/store/sessions.json`), so it carries over when the server restarts on the same disk. On Render, attach a persistent disk (paid plans) to keep history across deploys; free instances start with a clean store each time. Both routes share the same underlying store (keyed by `sessionId`), so a future "link your Telegram" feature could unify a user's memory across channels without touching this layer. A single JSON file suits a single-instance deploy, and scaling out means swapping `store/jsonStore.js`'s internals for a database such as Postgres without changing any calling code, since every route only touches the small get/set/delete API.
+**Persistent memory:** conversation history for both the web UI and the Telegram bot is saved to disk (`store/sessionStore.js`, `backend/data/store/sessions.json`), so it carries over when the server restarts on the same disk. On Render, attach a persistent disk (paid plans) to keep history across deploys; free instances start with a clean store each time. Conversations stay private to their channel: the web API does not accept Telegram session IDs, and a request without a `sessionId` starts its own conversation. Both routes share the same underlying store (keyed by `sessionId`), so a future "link your Telegram" feature could unify a user's memory across channels without touching this layer. A single JSON file suits a single-instance deploy, and scaling out means swapping `store/jsonStore.js`'s internals for a database such as Postgres without changing any calling code, since every route only touches the small get/set/delete API.
 
-**Rate limiting:** `/chat` and `/chat/stream` are rate-limited per IP (`middleware/rateLimit.js`, default 30 requests/minute, configurable via `RATE_LIMIT_PER_MINUTE`). Simple in-memory fixed-window limiter, no new dependency; fine for a single-instance deploy.
+**Rate limiting:** each visitor gets their own allowance on the `/chat` endpoints, counted by IP address, and each Telegram chat gets its own once `TELEGRAM_WEBHOOK_SECRET` is set (until then the webhook is counted by address). The default is 30 requests/minute, configurable via `RATE_LIMIT_PER_MINUTE` (`middleware/rateLimit.js`); pages and `/health` are not counted. On Render the visitor address comes from Cloudflare's `CF-Connecting-IP` header. Simple in-memory fixed-window limiter, no new dependency; fine for a single-instance deploy.
 
 **Render free-tier cold starts:** free instances sleep after ~15 minutes idle and take 30-60s to wake up. `.github/workflows/keep-warm.yml` pings `/health` every 10 minutes via GitHub Actions to keep it warm; add a `RENDER_APP_URL` repo secret (see the workflow file's comments) after you deploy.
 

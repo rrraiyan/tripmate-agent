@@ -4,10 +4,9 @@
  * Both routes/chat.js (web UI, sessionId like "web-abc123") and
  * routes/telegram.js (sessionId like "telegram:123456789") now read/write
  * through THIS shared module instead of each keeping its own private Map.
- * That has a nice side effect for free: if a channel ever lets a user type
- * in a shared sessionId (e.g. a "link your Telegram" flow), the same
- * conversation memory is already reachable from both places — the storage
- * layer doesn't care which HTTP route wrote it.
+ * The storage layer doesn't care which HTTP route wrote a session, so a
+ * verified "link your Telegram" flow could share one memory across both;
+ * until then routes/chat.js refuses "telegram:" IDs to keep chats private.
  *
  * LangChain message objects (HumanMessage/AIMessage/ToolMessage) aren't
  * plain JSON — they're class instances with methods. LangChain ships
