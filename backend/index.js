@@ -3,7 +3,7 @@
  * Node.js + Express + LangChain + Google Gemini + Tavily + Open-Meteo
  */
 
-require("dotenv").config();
+require("dotenv").config({ quiet: true });
 const express = require("express");
 const morgan = require("morgan");
 

@@ -49,7 +49,7 @@ Conversation history is kept per `sessionId` in a JSON file (`backend/data/store
 
 ## Quickstart
 
-You need Node.js 20 or newer (LangChain requires it; developed on Node 24, CI uses Node 22) and two free API keys:
+You need Node.js 20 or newer to run the app (LangChain requires it; developed on Node 24, CI uses Node 22) and two free API keys:
 
 - `GEMINI_API_KEY` from https://aistudio.google.com
 - `TAVILY_API_KEY` from https://tavily.com
@@ -126,6 +126,8 @@ cd backend
 Other endpoints: `POST /chat/stream` (same input, Server-Sent Events `tool_start`, `token`, `done`, `error`; used by the web UI), `POST /chat/reset` (clears a session), `GET /health`, and `POST /webhook/telegram`.
 
 ## Frontend development
+
+The frontend build uses Vite 8, which needs Node.js 20.19+ or 22.12+.
 
 ```bash
 cd frontend
