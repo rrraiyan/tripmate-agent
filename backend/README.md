@@ -26,7 +26,7 @@ Final answer (JSON: reply + toolsUsed + sessionId)
 
 | Tool | Source | Cost | What it does |
 |---|---|---|---|
-| `get_weather_forecast` | Open-Meteo | Free, **no key** | Geocodes the city, returns up-to-16-day forecast. Outfit advice is *derived by the LLM* from this tool's output — a clean example of tool→reasoning chaining. |
+| `get_weather_forecast` | Open-Meteo, with wttr.in as a backup | Free, **no key** | Geocodes the city, returns up-to-16-day forecast (up to 3 days when the backup answers). Outfit advice is *derived by the LLM* from this tool's output — a clean example of tool→reasoning chaining. |
 | `search_travel_info` | Tavily | Free tier | One tool, three categories: `attractions`, `food`, `hotels`. Returns titles/snippets/URLs the agent cites — good for opinionated "best of" write-ups, complements `find_places` below. |
 | `check_visa_requirements` | RapidAPI (baseline) + Tavily (recent exceptions) | Free tier | Visa rules for a passport→destination pair. Passport country is a **required** argument, which forces the agent to ask when the user didn't say — that's the ambiguity handling. |
 | `calculate_trip_budget` | **Custom JS** | Free | Deterministic math the LLM can't be trusted to do: itemized costs by tier, rooms shared 2-per, 10% contingency, budget-fit check. |
@@ -43,7 +43,7 @@ backend/
  ├─ agent/
  │   ├─ agent.js            agent + system prompt
  │   └─ tools/
- │       ├─ weather.js          Open-Meteo (also exports geocode() for reuse)
+ │       ├─ weather.js          Open-Meteo with a wttr.in backup (also exports geocode() for reuse)
  │       ├─ search.js           Tavily (attractions/food/hotels)
  │       ├─ visa.js             orchestrates baseline + recent-exceptions + practical details
  │       ├─ visaDataset.js       static fallback dataset + country->ISO resolver
@@ -95,7 +95,7 @@ Per-session memory means follow-ups work ("Do I need a visa for Thailand?" → "
 
 `POST /chat/stream` — the web UI uses this instead of plain `/chat`: same input/agent/tools, but streamed token-by-token over Server-Sent Events instead of waiting for the full reply. Events: `tool_start` (agent picked a tool, with its arguments), `token` (a chunk of the answer), `done` (final `reply` + `toolsUsed` + `sessionId`), `error`. `/chat` returns plain JSON — that's what `demo_tests.sh`, Postman, and curl should use, since streaming responses are awkward to test that way.
 
-**Reliability:** the weather/search/visa tools retry automatically (`agent/tools/_retry.js`) on network errors and on HTTP 429/5xx from Open-Meteo or Tavily, with a short backoff, before giving up and letting the agent fall back to general knowledge (see rule 8 in the system prompt).
+**Reliability:** the weather/search/visa tools retry automatically (`agent/tools/_retry.js`) on network errors and on HTTP 429/5xx from Open-Meteo or Tavily, with a short backoff, before giving up and letting the agent fall back to general knowledge (see rule 8 in the system prompt). The weather tool also caches forecasts for an hour and city lookups for 30 days, and reads a 3-day forecast from wttr.in when Open-Meteo turns a request away.
 
 **Visa accuracy (recent exceptions):** a country's general policy can be overridden by a recent notice for one nationality. Cambodia's long-standing policy is "visa on arrival for any nationality" (what the dataset and most sources say), but a March 2026 notice specifically restricted Bangladeshi nationals. Neither the dataset nor a generic search query reliably catches a notice like that, since older generic pages outrank it in normal search results. So `check_visa_requirements` runs two differently-worded, dedicated searches specifically for suspensions/restrictions/notices targeting the exact passport nationality, using Tavily's `topic: "news"` mode with `time_range: "year"` (biases toward dated current-events coverage instead of evergreen "how to get a visa" pages), merged and deduplicated. The system prompt (rule 4) checks this FIRST and treats it as overriding the dataset baseline if it finds anything credible.
 

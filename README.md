@@ -16,7 +16,7 @@ The agent has seven tools (`backend/agent/tools/`). The two required keys cover 
 
 | Tool | Data source | Key |
 |---|---|---|
-| `get_weather_forecast` | Open-Meteo geocoding and forecast | none |
+| `get_weather_forecast` | Open-Meteo geocoding and forecast, with wttr.in as a backup | none |
 | `search_travel_info` | Tavily web search (attractions, food, hotels) | `TAVILY_API_KEY` (required) |
 | `check_visa_requirements` | Travel Buddy visa API on RapidAPI, falling back to a bundled dataset, plus Tavily searches for recent nationality-specific restrictions | `RAPIDAPI_KEY` (optional) |
 | `calculate_trip_budget` | Plain JavaScript: per-tier daily rates, rooms shared by two, 10% contingency, fit against a budget cap | none |
@@ -91,7 +91,7 @@ cd backend
 npm test
 ```
 
-They start the server with dummy keys and check that `GET /health` lists the seven tools and that `POST /chat` with an empty message returns 400, check that starting with no keys exits with the friendly message, check that the Telegram webhook rejects requests without its secret token, check that each visitor and Telegram chat gets its own rate limit, check that conversations stay private to their owner, and unit-test the budget calculator.
+They start the server with dummy keys and check that `GET /health` lists the seven tools and that `POST /chat` with an empty message returns 400, check that starting with no keys exits with the friendly message, check that the Telegram webhook rejects requests without its secret token, check that each visitor and Telegram chat gets its own rate limit, check that conversations stay private to their owner, test the weather tool's cache and wttr.in backup with canned responses, and unit-test the budget calculator.
 
 `backend/tests/demo_tests.sh` (and the Postman collection next to it) sends real questions to the agent, so it needs a running server with real keys. It is a bash script; on Windows run it from Git Bash:
 
@@ -141,6 +141,7 @@ Telegram setup and Render deployment steps are in [backend/README.md](backend/RE
 ## Design notes
 
 - Quota-aware: the free RapidAPI listings allow roughly 100 to 500 requests a month each, so results are cached (flight fares 6 hours, hotel prices 24 hours, visa results 48 hours, places 7 days, airport and destination IDs 30 days) and the prompt tells the model not to call those tools speculatively.
+- Weather stays available when the free forecast service is busy: forecasts are cached for an hour and city lookups for 30 days, and if Open-Meteo turns a request away the tool reads a 3-day forecast from wttr.in, another free service with no key.
 - Visa answers combine a visa dataset with news searches, and the agent is instructed to ask the user to confirm with the embassy each time, since a rule can change before any source reports it.
 - No database to run: sessions live in one JSON file and the rate limiter is in memory, sized for a single server instance.
 
