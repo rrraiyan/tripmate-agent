@@ -78,7 +78,7 @@ nano .env           # set GEMINI_API_KEY and TAVILY_API_KEY
 npm start
 ```
 
-Open http://localhost:3000 for the chat UI. If either required key is missing, the server prints `Missing environment variables: ...` and exits.
+Open http://localhost:3000 for the chat UI. If either required key is missing, the server prints `Missing environment variables: ...` and exits. If a chat reply says the agent hit a problem, the reason (for example an invalid key) is printed in the terminal running `npm start`.
 
 `.env.example` also lists the optional settings: `RAPIDAPI_KEY` and `GEOAPIFY_API_KEY` (signup links and free quotas are in the file), `GEMINI_MODEL` (default `gemini-flash-lite-latest`), `PORT` (default 3000), `RATE_LIMIT_PER_MINUTE` (default 30), and `TELEGRAM_BOT_TOKEN` / `TELEGRAM_ALLOWED_CHAT_IDS` / `TELEGRAM_WEBHOOK_SECRET` for the bot. Without RapidAPI or Geoapify the server logs a warning and those tools fall back (visa uses the bundled dataset; flights, hotels and places report that live data is unavailable and the agent uses web search instead).
 
@@ -91,7 +91,7 @@ cd backend
 npm test
 ```
 
-They start the server with dummy keys and check that `GET /health` lists the seven tools and that `POST /chat` with an empty message returns 400, check that starting with no keys exits with the friendly message, check that the Telegram webhook rejects requests without its secret token, check that each visitor and Telegram chat gets its own rate limit, check that conversations stay private to their owner, test the weather tool's cache and wttr.in backup with canned responses, and unit-test the budget calculator.
+They start the server with dummy keys and check that `GET /health` lists the seven tools and that `POST /chat` with an empty message returns 400, check that starting with no keys exits with the friendly message, check that the Telegram webhook rejects requests without its secret token, check that each visitor and Telegram chat gets its own rate limit, check that conversations stay private to their owner, check that a failed agent call returns a short message while the full error goes to the server log, test the weather tool's cache and wttr.in backup with canned responses, and unit-test the budget calculator.
 
 `backend/tests/demo_tests.sh` (and the Postman collection next to it) sends real questions to the agent, so it needs a running server with real keys. It is a bash script; on Windows run it from Git Bash:
 
@@ -121,7 +121,7 @@ cd backend
 }
 ```
 
-`reply` is the model's final message content; with current Gemini models it can arrive as an array of `{ "type": "text", "text": "..." }` parts instead of a single string. Errors: an empty or missing `message` returns 400, a message over 2,000 characters returns 400, more than the per-minute limit returns 429, and a failure inside the agent (for example an invalid key) returns 502 with a `detail` field.
+`reply` is the model's final message content; with current Gemini models it can arrive as an array of `{ "type": "text", "text": "..." }` parts instead of a single string. Errors: an empty or missing `message` returns 400, a message over 2,000 characters returns 400, more than the per-minute limit returns 429, and a failure inside the agent (for example an invalid key) returns 502 with a short `error` message, while the full error is written to the server log.
 
 Other endpoints: `POST /chat/stream` (same input, Server-Sent Events `tool_start`, `token`, `done`, `error`; used by the web UI), `POST /chat/reset` (clears a session), `GET /health`, and `POST /webhook/telegram`.
 

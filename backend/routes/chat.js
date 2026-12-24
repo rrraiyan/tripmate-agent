@@ -79,10 +79,9 @@ router.post("/chat", async (req, res) => {
   } catch (err) {
     // --- the "API error" failure scenario, handled gracefully ---
     console.error(`[chat] session=${sessionId} ERROR after ${Date.now() - started}ms:`, err.message);
+    // The full error stays in the server log above; visitors get a short message.
     return res.status(502).json({
-      error: "The agent hit a problem while processing your request.",
-      detail: err.message,
-      hint: "Check that GEMINI_API_KEY and TAVILY_API_KEY are set and valid, then retry.",
+      error: "The agent hit a problem while processing your request. Please try again; if it keeps happening, the server log has the details.",
     });
   }
 });
@@ -183,8 +182,7 @@ router.post("/chat/stream", async (req, res) => {
   } catch (err) {
     console.error(`[chat/stream] session=${sessionId} ERROR after ${Date.now() - started}ms:`, err.message);
     send("error", {
-      error: "The agent hit a problem while processing your request.",
-      detail: err.message,
+      error: "The agent hit a problem while processing your request. Please try again; if it keeps happening, the server log has the details.",
     });
   } finally {
     res.end();
